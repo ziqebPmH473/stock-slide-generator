@@ -307,18 +307,19 @@ async function downloadThumb(){
     await new Promise(r=>setTimeout(r,300));
     const el=container.querySelector('.slide');
     const canvas=await html2canvas(el,{width:SLIDE_W,height:SLIDE_H,scale:2,useCORS:true,allowTaint:true,backgroundColor:'#ffffff',logging:false});
-    const blob=await new Promise(res=>canvas.toBlob(res,'image/png'));
+    let blob;
+    try { blob=await new Promise(res=>canvas.toBlob(res,'image/png')); }
+    finally { canvas.width=canvas.height=0; }
     const d=new Date();
     const dateStr=`${d.getFullYear()}${String(d.getMonth()+1).padStart(2,'0')}${String(d.getDate()).padStart(2,'0')}`;
     const url=URL.createObjectURL(blob);
     const a=document.createElement('a');
     a.href=url; a.download=`00_サムネイル_${dateStr}.png`; a.click();
-    URL.revokeObjectURL(url);
-    container.innerHTML='';
+    setTimeout(()=>URL.revokeObjectURL(url),5000);
     status.textContent='✓ ダウンロードしました';
     setTimeout(()=>status.textContent='',3000);
   } catch(e){ document.getElementById('status').textContent='エラー: '+e.message; }
-  btn.disabled=false;
+  finally { document.getElementById('renderTarget').replaceChildren(); btn.disabled=false; }
 }
 
 function clearThumb(){

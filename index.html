@@ -2116,12 +2116,12 @@ async function downloadVThumb(btn, ratioId, statusId){
   try{
     const el=container.querySelector('.slide');
     const canvas=await html2canvas(el,{width:sz.w,height:sz.h,scale:1,useCORS:true,allowTaint:true,backgroundColor:'#000000',logging:false});
-    const blob=await new Promise(res=>canvas.toBlob(res,'image/png'));
+    const blob=await canvasPng(canvas);
     const url=URL.createObjectURL(blob);
     const dateStr=getDateStr(parseInput(((document.getElementById('mainInput')||{}).value)||''));
     const a=document.createElement('a');
     a.href=url; a.download=`00_サムネイル縦${sz.label}_${dateStr}.png`; a.click();
-    URL.revokeObjectURL(url);
+    setTimeout(()=>URL.revokeObjectURL(url),5000);
     if(st) st.textContent='✓ ダウンロードしました';
     setTimeout(()=>{ if(st) st.textContent=''; },3000);
   }catch(e){ if(st) st.textContent='エラー: '+e.message; }
@@ -2344,6 +2344,10 @@ function renderPreviewInto(areaId, cardId, onlyKeys){
 window.addEventListener('resize',()=>{ if(document.getElementById('mainInput').value.trim()) debouncedPreview(); });
 
 // ==================== DOWNLOAD ====================
+async function canvasPng(canvas){
+  try { return await new Promise(res=>canvas.toBlob(res,'image/png')); }
+  finally { canvas.width=canvas.height=0; }
+}
 async function downloadSlide(s){
   const status=document.getElementById('status');
   const container=document.getElementById('renderTarget');
@@ -2353,12 +2357,12 @@ async function downloadSlide(s){
   try {
     const el=container.querySelector('.slide');
     const canvas=await html2canvas(el,{width:SLIDE_W,height:SLIDE_H,scale:2,useCORS:true,allowTaint:true,backgroundColor:'#ffffff',logging:false});
-    const blob=await new Promise(res=>canvas.toBlob(res,'image/png'));
+    const blob=await canvasPng(canvas);
     const url=URL.createObjectURL(blob);
     const dateStr=getDateStr(parseInput(document.getElementById('mainInput').value));
     const a=document.createElement('a');
     a.href=url; a.download=s.name+'_'+dateStr+'.png'; a.click();
-    URL.revokeObjectURL(url);
+    setTimeout(()=>URL.revokeObjectURL(url),5000);
     status.textContent=`✓ ${s.name}.png をダウンロードしました`;
     setTimeout(()=>status.textContent='',3000);
   } catch(e){ status.textContent='エラー: '+e.message; }
@@ -2368,6 +2372,7 @@ async function downloadSlide(s){
 async function downloadZip(){
   const btn=document.getElementById('downloadBtn');
   const status=document.getElementById('status');
+  const container=document.getElementById('renderTarget');
   btn.disabled=true;
   try {
     const text=document.getElementById('mainInput').value.trim();
@@ -2375,7 +2380,6 @@ async function downloadZip(){
 
     const data=parseInput(text);
     const slides=buildSlides(data);
-    const container=document.getElementById('renderTarget');
     container.innerHTML=slides.map(s=>s.html).join('');
     await new Promise(r=>setTimeout(r,400));
 
@@ -2385,7 +2389,7 @@ async function downloadZip(){
       if(slides[i].name==='zz_表紙') continue;
       status.textContent=`レンダリング中 ${i+1}/${els.length}...`;
       const canvas=await html2canvas(els[i],{width:SLIDE_W,height:SLIDE_H,scale:2,useCORS:true,allowTaint:true,backgroundColor:'#ffffff',logging:false});
-      const blob=await new Promise(res=>canvas.toBlob(res,'image/png'));
+      const blob=await canvasPng(canvas);
       zip.file(slides[i].name+'.png',blob);
     }
     status.textContent='ZIPを作成中...';
@@ -2395,10 +2399,10 @@ async function downloadZip(){
     a.href=url;
     a.download=`相場レポートスライド_${getDateStr(data)}.zip`;
     a.click();
-    URL.revokeObjectURL(url);
+    setTimeout(()=>URL.revokeObjectURL(url),5000);
     status.textContent=`完了！ ${els.length-1}枚のスライドをダウンロードしました。`;
   } catch(e){ console.error(e); status.textContent='エラー: '+e.message; }
-  btn.disabled=false;
+  finally { container.replaceChildren(); btn.disabled=false; }
 }
 
 // ==================== CLIPBOARD ====================
@@ -4662,7 +4666,7 @@ function ssgSyncBoot(){
 
 const VID_KEY = SSG_PREFIX + 'video';
 const VID_SCRIPT = 'assets/kessan-viz.js';
-const VID_SCRIPT_VER = 'af45fb61ac';   // 部品の版。kessan-visualizer の npm run to-tse がバンドルの中身から書き換える（変わったときだけブラウザが取り直す）
+const VID_SCRIPT_VER = 'bd3ffc0ecf';   // 部品の版。kessan-visualizer の npm run to-tse がバンドルの中身から書き換える（変わったときだけブラウザが取り直す）
 let vidHandle = null;
 function vidStatus(msg){ const el=document.getElementById('vidStatus'); if(el) el.textContent=msg||''; }
 function vidLoadSaved(){ try{ return JSON.parse(localStorage.getItem(VID_KEY)||'null'); }catch(e){ return null; } }
@@ -4821,7 +4825,8 @@ async function vidThumbImage(){
   try{
     const el=box.querySelector('.slide');
     const c=await html2canvas(el,{width:SLIDE_W,height:SLIDE_H,scale:1920/SLIDE_W,useCORS:true,allowTaint:true,backgroundColor:'#ffffff',logging:false});
-    return c.toDataURL('image/jpeg',0.9);
+    try { return c.toDataURL('image/jpeg',0.9); }
+    finally { c.width=c.height=0; }
   }catch(e){ console.warn('サムネの画像化に失敗', e); return null; }
   finally{ box.innerHTML=''; }
 }
@@ -4871,7 +4876,8 @@ async function vidThumbImageV(){
   try{
     const el=box.querySelector('.slide');
     const c=await html2canvas(el,{width:1080,height:1920,scale:1,useCORS:true,allowTaint:true,backgroundColor:'#000000',logging:false});
-    return c.toDataURL('image/jpeg',0.9);
+    try { return c.toDataURL('image/jpeg',0.9); }
+    finally { c.width=c.height=0; }
   }catch(e){ console.warn('縦のサムネの画像化に失敗', e); return null; }
   finally{ box.innerHTML=''; }
 }
