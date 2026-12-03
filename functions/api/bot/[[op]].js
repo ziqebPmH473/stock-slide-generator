@@ -8,6 +8,9 @@
  *                                        ・baseRev は直前に day で見た rev（まだ無い日は 0）。違えば 409 で止める（上書きしない）
  *                                        ・requestId は1回の書き戻しごとの印（英数字・-_ の 8〜64 字）。同じ印のやり直しは書かずに前の結果を返す
  *   GET  /api/bot/sample-image         … 画像（PNG）の受け渡しを確かめるための見本
+ *   POST /api/bot/press?date=D         … 画面のボタンを押す（2026-12-03）。本文は JSON { button, text?, noIssues?, baseRev, requestId }
+ *                                        button は画面のボタンの名前（例：① データ取得・📋 ChatGPT分析プロンプト）。処理は functions/_shared/bot-ops.js、
+ *                                        プロンプトの組み立ては画面と同じ assets/ssg-core.js。権限（管理画面の「使う」・上限）はボタンの名前で効く。
  *
  * ・認証は functions/_shared/bot.js（Access のサービストークン）。人のログインでは使えない。
  * ・書けるのは dot の保存先（u/chatgpt-dot/）の、日本時間の今日の日、決まった欄だけ。ほかのアカウント・前の日には書かない。
@@ -19,6 +22,7 @@ import { botAuth, botLog, botAllowed, botCount, json, BOT_OWNER } from "../../_s
 import { scoped } from "../../_shared/store.js";
 import { jstDate } from "../../_shared/acl.js";
 import { putManifest } from "../state.js";
+import { press as pressButton, flowSummary, Stop } from "../../_shared/bot-ops.js";
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const REQ_RE = /^[A-Za-z0-9_-]{8,64}$/;
@@ -61,7 +65,12 @@ export async function onRequest(context) {
   }
   if (!env.STATE) return done({ ok: false, error: "R2（STATE）が紐づいていません" }, 503);
   // 管理画面のアカウントごとの設定（時間帯・使わせない・1日の上限）。書き戻しは requestId を押した1回として数える
-  if (request.method === "PUT") { try { press = String((await request.clone().json()).requestId || "").replace(/[^0-9a-z]/gi, "").slice(0, 24); } catch (e) {} }
+  let pressBody = null;
+  if (request.method === "PUT" || request.method === "POST") {
+    try { pressBody = await request.clone().json(); press = String((pressBody && pressBody.requestId) || "").replace(/[^0-9a-z]/gi, "").slice(0, 24); } catch (e) {}
+  }
+  // ボタンを押す呼び出しは、画面のボタンと同じ名前で数え・止める（Muse と同じ権限がそのまま効く）
+  if (op === "press" && pressBody && typeof pressBody.button === "string") base.button = pressBody.button.slice(0, 40);
   const stop = await botAllowed(env, base.button, press);
   if (stop) return done({ ok: false, error: stop.error, limited: true }, stop.status);
   const bucket = scoped(env.STATE, BOT_OWNER);
@@ -86,7 +95,7 @@ export async function onRequest(context) {
       if (!man) return done({ ok: true, date, exists: false, rev: 0 });
       const fields = {};
       for (const [k, v] of Object.entries(ls)) if (k.startsWith(PREFIX) && typeof v === "string") fields[k.slice(PREFIX.length)] = v.length;
-      return done({ ok: true, date, exists: true, rev: man.rev, updatedAt: man.updatedAt, baseDate: man.baseDate, step: man.step, amount: man.amount, fields });
+      return done({ ok: true, date, exists: true, rev: man.rev, updatedAt: man.updatedAt, baseDate: man.baseDate, step: man.step, amount: man.amount, fields, flow: flowSummary(ls) });
     }
 
     if (op === "field" && request.method === "GET") {
@@ -140,6 +149,35 @@ export async function onRequest(context) {
       if (r.status !== 200) return done(Object.assign({ error: "保存できませんでした" }, r.body), r.status, { field: name });
       await env.STATE.put(reqKey, JSON.stringify({ field: name, textHash, rev: r.body.rev, at: new Date().toISOString() }), { httpMetadata: { contentType: "application/json" } });
       return done({ ok: true, date, rev: r.body.rev, updatedAt: r.body.updatedAt, name, chars: text.length }, 200, { field: name, rev: r.body.rev, chars: text.length });
+    }
+
+    if (op === "press" && request.method === "POST") {
+      // 書けるのは日本時間の今日だけ（前の日の作業を書き換えない）
+      if (date !== today && !(env.BOT_DEV_LOCAL === "1" && auth.client === "local-dev")) return done({ ok: false, error: `押せるのは今日（${today}）の作業だけです` }, 403);
+      const b = pressBody || {};
+      const reqId = String(b.requestId || "");
+      if (typeof b.button !== "string" || !b.button) return done({ ok: false, error: "button（画面のボタンの名前）を付けてください" }, 400);
+      if (!Number.isInteger(b.baseRev) || b.baseRev < 0) return done({ ok: false, error: "baseRev（直前に見た版）を付けてください" }, 400);
+      if (!REQ_RE.test(reqId)) return done({ ok: false, error: "requestId（英数字・-_ の 8〜64 字）を付けてください" }, 400);
+      // 同じ印のやり直しは押し直さず、前の結果（プロンプトも）を返す（二重の生成・書き込みを防ぐ）
+      const sig = await hex(JSON.stringify([b.button, b.text || "", b.noIssues === true, b.baseRev]));
+      const reqKey = `bot/req/${date}/${reqId}.json`;
+      const prev = await env.STATE.get(reqKey);
+      if (prev) {
+        const p = await prev.json();
+        if (p.sig === sig) return done(Object.assign({}, p.body, { duplicate: true }), 200, { rev: p.body.rev });
+        return done({ ok: false, error: "同じ requestId で別の内容が送られました（押していません）" }, 409);
+      }
+      let r;
+      try {
+        const dev = env.BOT_DEV_LOCAL === "1" && auth.client === "local-dev";
+        r = await pressButton({ env, origin: url.origin, bucket, date, today: dev ? date : today }, { button: b.button, text: b.text, noIssues: b.noIssues, baseRev: b.baseRev });
+      } catch (e) {
+        if (e instanceof Stop) return done(Object.assign({ ok: false, error: e.message }, e.extra), e.status);
+        throw e;
+      }
+      if (r.status === 200) await env.STATE.put(reqKey, JSON.stringify({ sig, body: r.body, at: new Date().toISOString() }), { httpMetadata: { contentType: "application/json" } });
+      return done(r.body, r.status, { rev: r.body.rev, chars: (b.text || "").length || undefined });
     }
 
     return done({ ok: false, error: "その操作はありません" }, 404);
