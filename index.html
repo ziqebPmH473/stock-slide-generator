@@ -662,13 +662,6 @@ Appier G|4180|818|+96|+13.30%
       <input id="autoFixedHashtags" type="text" placeholder="例：#株式投資 #日本株" style="flex:1;min-width:180px;background:var(--bg);border:1px solid var(--border);color:var(--text);padding:4px 6px;border-radius:5px;font-size:12px;">
     </div>
     <p>X投稿文の末尾に、生成されたハッシュタグに続けて自動で付加します（スペース区切り／改行区切りどちらも可）。空欄なら付加しません。</p>
-    <div style="border-top:1px solid var(--border);margin-top:8px;padding-top:8px;">
-      <div class="auto-row"><strong style="font-size:12px;color:var(--text);">台本の読み替え</strong>
-        <button class="btn-sm" data-btn="🔤 読み替え（台本）" onclick="autoApplyReadings(this)">🔤 台本に当てる</button>
-        <span id="autoReadingsStatus" style="font-size:11px;color:var(--muted)"></span></div>
-      <textarea id="autoReadings" placeholder="1行に1つ。例：&#10;Sansan → サンサン&#10;SUMCO → 「 サムコ 」" style="min-height:70px;font-size:12px;"></textarea>
-      <p>読み上げで読み間違えそうな銘柄名などを、台本（音声①・②と、動画の場面ごとの台本）の中でまとめて置き換えます。英字は大文字・小文字を区別しません。読みの前後を空けたいときは「」で囲みます。この表は日をまたいで残ります。</p>
-    </div>
     <p>音声は③音声生成の台本欄の各ボックス（音声①／音声②…）ごとに1本ずつ生成し、連結します。空欄（空白のみ含む）のボックスは対象外。1本にしたい場合は1つのボックスにだけ入力してください。連結時の間は⑤出力の「間（無音）」で調整できます。</p>
     <div style="border-top:1px solid var(--border);margin-top:8px;padding-top:8px;">
       <div class="auto-row"><strong style="font-size:12px;color:var(--text);">BGM（動画）</strong>
@@ -1056,6 +1049,14 @@ Appier G|4180|818|+96|+13.30%
       <button class="btn-sm" id="vidBuildBtn" data-btn="動画のデータを作る" onclick="vidBuild(this)" title="④のスライド文章・③の台本と、株探の指数の値（6か月分）から動画のデータを作ります。AI は呼びません">🎬 動画のデータを作る</button>
       <button class="btn" id="vidAiBtn" data-btn="一言・まとめを AI で作る" onclick="vidScreenAi(this)" title="冒頭の一言とまとめ（特長・注目点・締めの1文）を AI で作ります。押すたびに AI を1回呼びます">🤖 一言・まとめを AI で作る</button>
       <span id="vidStatus" style="font-size:11px;color:var(--muted);"></span>
+    </div>
+    <!-- 台本の読み替え（2026-12-03 すみぽん：設定ではなく動画のタブに置く。dot の「🔤 読み替え（台本）」と同じ） -->
+    <div style="max-width:860px;margin-top:10px;border-top:1px solid var(--border);padding-top:8px;">
+      <div class="auto-row"><strong style="font-size:12px;color:var(--text);">台本の読み替え</strong>
+        <button class="btn-sm" data-btn="🔤 読み替え（台本）" onclick="autoApplyReadings(this)">🔤 台本に当てる</button>
+        <span id="autoReadingsStatus" style="font-size:12px;color:var(--muted)"></span></div>
+      <textarea id="autoReadings" placeholder="1行に1つ。例：&#10;Sansan → サンサン&#10;SUMCO → 「 サムコ 」" style="min-height:70px;font-size:12px;"></textarea>
+      <div style="font-size:12px;color:var(--muted);margin-top:3px;">読み間違えそうな銘柄名などを、台本（音声①・②と場面ごとの台本）の中でまとめて置き換えます。英字は大文字・小文字を区別しません。表は日をまたいで残ります。</div>
     </div>
     <!-- 台本の生成状況（③音声生成の欄は全自動版では出ないので、ここに写す。使ったモデル・降格もわかる） -->
     <div id="vidScriptModelRow" style="font-size:11px;color:var(--muted);margin-top:4px;display:none;">台本：<span id="vidScriptModel"></span></div>
@@ -3293,7 +3294,7 @@ function autoSyncScriptFinal(manual){
   if(manual){ const st=document.getElementById('vThumbStatus'); if(st){ st.textContent='台本を最新にしました'; setTimeout(()=>{st.textContent='';},2000); } }
 }
 
-// 台本の読み替え（⚙設定の表を、音声①・②と動画の場面ごとの台本に当てる。dot の「🔤 読み替え（台本）」と同じ。2026-12-03）
+// 台本の読み替え（③動画の表を、音声①・②と動画の場面ごとの台本に当てる。dot の「🔤 読み替え（台本）」と同じ。2026-12-03）
 function autoApplyReadings(btn){
   const st=document.getElementById('autoReadingsStatus');
   const rules=(document.getElementById('autoReadings')||{}).value||'';
