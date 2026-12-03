@@ -43,7 +43,6 @@ th { color:var(--muted); font-weight:600; }
 </head>
 <body>
 <h1>👤 アカウント管理</h1>
-<div id="audBox" style="display:none;margin:6px 0 10px;font-size:12px;">dot の入口の設定用（Cloudflare Pages の環境変数 <code>BOT_ACCESS_AUD</code> に入れる値）：AUD タグ <code id="audVal" style="word-break:break-all;"></code> <button class="btn-sm" onclick="navigator.clipboard.writeText($('audVal').textContent).then(()=>{this.textContent='コピーしました'})">コピー</button></div>
 <p class="sub" id="who">読み込み中…</p>
 
 <div class="card">
@@ -124,7 +123,6 @@ async function load(){
   const d = await r.json().catch(()=>({ ok:false, error:'HTTP '+r.status }));
   if(!d.ok){ $('who').innerHTML = `<span class="ng">${esc(d.error)}</span>${d.me?'（ログイン中：'+esc(d.me)+'）':''}`; return; }
   S = d; CFG = JSON.parse(JSON.stringify(d.config));
-  if((d.accessAud||[]).length){ $('audVal').textContent = d.accessAud.join(','); $('audBox').style.display = ''; }
   $('who').textContent = `ログイン中：${d.me}　管理者：${d.admins.join(', ') || '（未設定）'}　記録は ${d.keepDays} 日分残します。`;
   $('today').textContent = d.today;
   renderAccts();

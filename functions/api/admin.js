@@ -59,16 +59,8 @@ export async function onRequestGet(context) {
     const email = decodeURIComponent(o.key.slice(`acl/usage/${today}/`.length).replace(/\.json$/, ""));
     try { usage[email] = JSON.parse(await (await env.STATE.get(o.key)).text()); } catch (e) {}
   }));
-  // dot の入口の設定（環境変数 BOT_ACCESS_AUD）に使う、Access のアプリケーションの AUD タグ。
-  // ログイン中の札（Cf-Access-Jwt-Assertion）の宛先を読んで見せるだけ（秘密ではない。2026-12-03）
-  let accessAud = [];
-  try {
-    const p = String(request.headers.get("Cf-Access-Jwt-Assertion") || "").split(".")[1] || "";
-    const body = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(p.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((p.length + 3) % 4)), (c) => c.charCodeAt(0))));
-    accessAud = (Array.isArray(body.aud) ? body.aud : [body.aud]).filter((a) => typeof a === "string");
-  } catch (e) {}
   return json({
-    ok: true, me: g.user, admins: adminList(env), config, today, usage, accessAud,
+    ok: true, me: g.user, admins: adminList(env), config, today, usage,
     dates: await logDates(env), categories: CATEGORIES, limitable: LIMITABLE, keepDays: KEEP_LOG_DAYS,
   });
 }
