@@ -5,8 +5,9 @@
 
 ## 決まり
 
-- プロンプトはツールが出したものを **そのまま全文** 使う（足さない・削らない・まとめない）。
-  使うのは `prompt.txt` の中身（画面に出る「===== プロンプト…」「===== ここまで =====」の行は目印なので使わない）。
+- **役割の分け方**（2026-12-03 すみぽん）：ツールの API を呼ぶのは dot（`ssg.py`）だけ。Work には API を呼ばせない。
+  dot は、出力の「===== プロンプト…」と「===== ここまで =====」の**あいだの文**（`prompt.txt` と同じ中身）を、そのまま全文 Work に投げて実行してもらい、Work の答えを dot がツールに書き戻す。
+- プロンプトは **そのまま全文** 投げる（足さない・削らない・まとめない）。目印の2行は投げない。
 - 1つのプロンプトの結果をツールに書き戻し、成功を見てから次のボタンを押す。先にまとめて取らない。最後にまとめて書き戻さない。
 - 「止まりました：」と出たら、やり直さずに、その行をそのまま報告して終える（休場日だけは報告しない）。
 - ツールの AI の実行（AI分析・動画のデータ以外の再生成・音声・SNS投稿・米国版）はしない。
@@ -20,20 +21,20 @@
 - 各ページに出ていたデータの日時は出力の `times`（あとからは `python3 tools/bot/ssg.py times`）。
 
 ### 2. 原案 → FC（指摘ゼロまで）
-1. `press "📋 ChatGPT分析プロンプト"` → プロンプトを実行 → 結果を result.txt に保存
+1. `press "📋 ChatGPT分析プロンプト"` → プロンプトを Work で実行 → 結果を result.txt に保存
 2. `press "📋 貼付（ファクトチェックのレポート）" --text-file result.txt`
-3. `press "✅ CK"` → 実行 → ck.txt → `press "📝 記録（CKの結果）" --text-file ck.txt`（指摘ゼロなら `--no-issues`）
-4. `press "🔍 FCCK"` → CK と同じ会話で実行 → fcck.txt
+3. `press "✅ CK"` → Work で実行 → ck.txt → `press "📝 記録（CKの結果）" --text-file ck.txt`（指摘ゼロなら `--no-issues`）
+4. `press "🔍 FCCK"` → CK と同じ Work の会話で実行 → fcck.txt
    - FCCK の答えを自分で確かめ、おかしな所があれば、同じ会話で「指摘を踏まえ、修正が必要な場合は修正後内容を提示してください」と送り、その答えを fcck.txt にする。
    - `press "📝 記録（FCCKの結果）" --text-file fcck.txt`（直すところが無ければ `--no-issues`）
-5. 直すところがあれば `press "🔧 修正"` → CK と同じ会話で実行 → 修正後の全文を result.txt → 2 に戻る
+5. 直すところがあれば `press "🔧 修正"` → CK と同じ Work の会話で実行 → 修正後の全文を result.txt → 2 に戻る
 
 ### 3. ①台本 → FC（指摘ゼロまで）
-- `press "📋 作成" --group script` → 新しい会話で実行 → 答えを ans.txt → `press "📥 貼付（①台本）" --text-file ans.txt`
+- `press "📋 作成" --group script` → Work の新しい会話で実行 → 答えを ans.txt → `press "📥 貼付（①台本）" --text-file ans.txt`
 - あとは 2 の 3〜5 と同じ。CK・記録・FCCK・修正には `--group script` を付ける。修正後の全文は `press "📥 貼付（①台本）" --text-file ans.txt` で戻す。
 
 ### 4. ②サムネ/X・③スライド文章 → FC（指摘ゼロまで）
-- `press "📋 作成" --group rest` → 新しい会話で実行 → `press "📥 貼付（②③）" --text-file ans.txt`
+- `press "📋 作成" --group rest` → Work の新しい会話で実行 → `press "📥 貼付（②③）" --text-file ans.txt`
 - あとは 3 と同じで、`--group rest` を付ける。
 
 ### 5. ChatGPT完了
