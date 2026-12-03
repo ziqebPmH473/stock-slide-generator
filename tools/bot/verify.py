@@ -48,6 +48,8 @@ def call(method, path, body=None, raw=False):
                 return e.code, {"ok": False, "error": "JSON ではない応答（認証のヘッダーが届いていない可能性）", "head": b[:120].decode("utf-8", "replace")}
         except Exception as e:  # 通信の失敗
             last = e
+            if "Tunnel connection failed: 403" in str(e):
+                return 0, {"ok": False, "error": "環境の通信の許可（追加のドメイン）に、接続先のホストが入っていません"}
             time.sleep(2 * (i + 1))
     return 0, {"ok": False, "error": f"通信できませんでした：{last}"}
 
@@ -61,7 +63,10 @@ def step(name, ok, detail=""):
 
 def main():
     step("接続先の設定（SSG_BOT_BASE）", bool(BASE), "" if BASE else "環境変数がありません")
-    print(f"    合言葉の変数：SSG_CF_CLIENT_ID {'あり' if AUTH['CF-Access-Client-Id'] else 'なし'}／SSG_CF_CLIENT_SECRET {'あり' if AUTH['CF-Access-Client-Secret'] else 'なし'}（値は表示しません）", flush=True)
+    have = [k for k, v in (("SSG_CF_CLIENT_ID", AUTH["CF-Access-Client-Id"]), ("SSG_CF_CLIENT_SECRET", AUTH["CF-Access-Client-Secret"])) if v]
+    step("合言葉の変数（SSG_CF_CLIENT_ID・SSG_CF_CLIENT_SECRET）", len(have) == 2,
+         "2つあり（値は表示しません）" if len(have) == 2 else
+         f"{'・'.join(have) or 'どちらも'}{'だけあり' if have else 'ありません'}。環境の HTTP シークレットの保存・公開と、新しい作業で動かしているかを確かめてください")
     st, d = call("GET", "whoami")
     if st == 200 and not isinstance(d, dict):
         d = {"ok": False}
