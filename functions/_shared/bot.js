@@ -12,9 +12,9 @@
 //   どれかが未設定なら、入口はすべて断る（503）。
 // ・ローカル確認だけ：localhost で BOT_DEV_LOCAL=1 のとき、ヘッダー X-Bot-Dev: 1 を dot として扱う（本番では効かない）。
 // ============================================================
-import { isLocal, json, writeLog } from "./acl.js";
+import { isLocal, json, writeLog, loadConfig, inHours, getUsage, addUsage, BOT_ACCOUNTS } from "./acl.js";
 
-export const BOT_OWNER = "chatgpt-dot";
+export const BOT_OWNER = BOT_ACCOUNTS[0];   // "chatgpt-dot"
 const PROD_HOST = "ssg-9506afd114d7.pages.dev";
 
 const list = (v) => String(v || "").split(",").map((s) => s.trim()).filter(Boolean);
@@ -74,6 +74,39 @@ export async function botAuth(context, fetcher = fetch) {
 export function botLog(context, entry) {
   if (!context.env.STATE) return;
   context.waitUntil(writeLog(context.env, { user: BOT_OWNER, cat: "bot", ...entry }).catch(() => {}));
+}
+
+// dot の使える範囲（管理画面のアカウントごとの設定。2026-12-03 すみぽん「Muse と同じ権限で初期設定」）
+// ・管理画面に chatgpt-dot の設定があればそれ。
+// ・無ければ、名前（ラベル）に「muse」が入っているアカウントの設定（Muse と同じ）。それも無ければ「その他のアカウント」の設定。
+export function botPolicy(config) {
+  if (config.users[BOT_OWNER]) return { pol: config.users[BOT_OWNER], from: BOT_OWNER };
+  const muse = Object.entries(config.users).find(([k, p]) => k !== BOT_OWNER && /muse/i.test((p && p.label) || ""));
+  if (muse) return { pol: muse[1], from: muse[0] };
+  return { pol: config.default, from: "" };
+}
+
+// 使ってよいか（時間帯・使わせないボタン・1日の上限）。だめなら { status, error }、よければ null
+// ボタンの名前は、画面と同じ操作には画面のボタンと同じ名前を使う（Muse と同じ上限がそのまま効くように）
+export async function botAllowed(env, button, press) {
+  if (!env.STATE) return null;
+  const { pol } = botPolicy(await loadConfig(env));
+  if (!inHours(pol.hours)) return { status: 403, error: `dot が使える時間は ${pol.hours.from}時〜${pol.hours.to}時（日本時間）です（管理画面の設定）` };
+  if ((pol.disabled || []).includes(button)) return { status: 403, error: `dot では「${button}」は使えません（管理画面で止めています）` };
+  const max = (pol.limits || {})[button];
+  if (Number.isInteger(max)) {
+    const u = await getUsage(env, BOT_OWNER);
+    const b = (u.btn || {})[button] || {};
+    const used = b.n || 0;
+    if (used >= max && !(press && (b.presses || []).includes(press))) return { status: 429, error: `dot の「${button}」は今日の上限（${max}回）に達しました` };
+  }
+  return null;
+}
+
+// 成功した呼び出しを、その日の回数に数える（管理画面の「今日」に出る）
+export function botCount(context, button, press) {
+  if (!context.env.STATE) return;
+  context.waitUntil(addUsage(context.env, BOT_OWNER, "bot", { button, press }).catch(() => {}));
 }
 
 export { json };

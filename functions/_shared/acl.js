@@ -21,6 +21,8 @@ export const CATEGORIES = {
 // 回数の上限を付けられるもの（保存は記録だけ）
 export const LIMITABLE = ["ai", "tts", "image", "transcribe", "fetch"];
 export const KEEP_LOG_DAYS = 30;
+// メールアドレスではないアカウント（dot の入口。functions/_shared/bot.js）。管理画面で設定できるようにする（2026-12-03）
+export const BOT_ACCOUNTS = ["chatgpt-dot"];
 
 export function jstNow() {
   return new Date(Date.now() + 9 * 3600 * 1000);
@@ -117,7 +119,7 @@ export function cleanConfig(input) {
   const users = {};
   for (const [email, p] of Object.entries((input && input.users) || {})) {
     const e = String(email).trim().toLowerCase();
-    if (!/^[^\s@]+@[^\s@]+$/.test(e)) continue;
+    if (!/^[^\s@]+@[^\s@]+$/.test(e) && !BOT_ACCOUNTS.includes(e)) continue;
     users[e] = cleanPolicy(p);
   }
   return { users, default: cleanPolicy(input && input.default) };

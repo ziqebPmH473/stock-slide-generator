@@ -131,9 +131,17 @@ async function load(){
   loadLogs();
 }
 
+// dot（ChatGPT）のアカウント（メールではない。functions/_shared/bot.js。2026-12-03）
+const BOT = 'chatgpt-dot';
+// dot の設定が無いときに使う設定（名前に muse が入っているアカウント＝Muse と同じ。無ければその他のアカウント）。bot.js の botPolicy と同じ決まり
+function botFallback(){
+  const m = Object.entries(CFG.users).find(([k,p]) => k!==BOT && /muse/i.test((p&&p.label)||''));
+  return m ? { key:m[0], pol:m[1], name:(m[1].label||m[0]) } : { key:'', pol:CFG.default, name:'その他のアカウント' };
+}
 function emails(){
-  // 設定にあるもの＋今日使ったもの（管理者・ローカル以外）
+  // 設定にあるもの＋今日使ったもの（管理者・ローカル以外）＋dot
   const set = new Set(Object.keys(CFG.users));
+  set.add(BOT);
   for(const e of Object.keys(S.usage)) if(e!=='local' && e!=='unknown' && !S.admins.includes(e)) set.add(e);
   return [...set].sort();
 }
@@ -170,6 +178,8 @@ function acctHtml(key, p, title, isDefault){
   return `<div class="acct">
     <div class="acct-head"><span class="email">${esc(title)}</span>
       ${isDefault ? '' : `<input type="text" placeholder="名前（例：muse）" value="${esc(p.label||'')}" data-k="${esc(key)}" data-f="label" style="width:140px">
+      <select id="copy-${esc(key)}" title="ほかのアカウントの設定（時間帯・ボタンの使う／上限）を写す"><option value="">設定を写す元…</option>${Object.keys(CFG.users).filter(k=>k!==key).map(k=>`<option value="${esc(k)}">${esc((CFG.users[k].label?CFG.users[k].label+'：':'')+k)}</option>`).join('')}</select>
+      <button class="btn-sm" onclick="copyAcct('${esc(key)}')">写す</button>
       <button class="btn-sm danger" onclick="delAcct('${esc(key)}')">削除</button>`}</div>
     <div class="row">
       <label><input type="checkbox" data-k="${esc(key)}" data-f="direct" ${p.directAI?'checked':''}>AI を直接呼ぶ（キーを渡す）</label>
@@ -190,7 +200,10 @@ function freeHtml(e){
 }
 function renderAccts(){
   let h = '';
-  for(const e of emails()) h += acctHtml(e, CFG.users[e] || CFG.default, e + (CFG.users[e] ? '' : '（未設定：その他のアカウントの設定を使用中）'), false);
+  for(const e of emails()){
+    if(e===BOT){ const fb=botFallback(); h += acctHtml(e, CFG.users[e] || fb.pol, 'chatgpt-dot（ChatGPT の dot）' + (CFG.users[e] ? '' : `（未設定：${fb.name} の設定を使用中）`), false); continue; }
+    h += acctHtml(e, CFG.users[e] || CFG.default, e + (CFG.users[e] ? '' : '（未設定：その他のアカウントの設定を使用中）'), false);
+  }
   h += acctHtml('__default__', CFG.default, 'その他のアカウント（ここに無い人全員）', true);
   const free = Object.keys(S.usage).filter(e => e==='local' || S.admins.includes(e));
   if(free.length){
@@ -203,7 +216,7 @@ function renderAccts(){
 
 function pol(key){
   if(key==='__default__') return CFG.default;
-  if(!CFG.users[key]) CFG.users[key] = JSON.parse(JSON.stringify(CFG.default));
+  if(!CFG.users[key]) CFG.users[key] = JSON.parse(JSON.stringify(key===BOT ? botFallback().pol : CFG.default));
   return CFG.users[key];
 }
 function onEdit(ev){
@@ -225,6 +238,14 @@ function addAcct(){
   if(!/^[^\s@]+@[^\s@]+$/.test(e)){ $('msg').innerHTML = '<span class="ng">メールアドレスの形が違います</span>'; return; }
   if(!CFG.users[e]) CFG.users[e] = JSON.parse(JSON.stringify(CFG.default));
   $('newEmail').value = ''; renderAccts();
+  $('msg').innerHTML = '<span style="color:var(--warn)">まだ保存していません</span>';
+}
+// ほかのアカウントの設定を写す（名前は残す）
+function copyAcct(key){
+  const from = ($('copy-'+key)||{}).value; if(!from || !CFG.users[from]) return;
+  const label = (CFG.users[key]||{}).label || (key===BOT ? 'ChatGPT dot' : '');
+  CFG.users[key] = Object.assign(JSON.parse(JSON.stringify(CFG.users[from])), { label });
+  renderAccts();
   $('msg').innerHTML = '<span style="color:var(--warn)">まだ保存していません</span>';
 }
 function delAcct(e){

@@ -15,7 +15,7 @@
  *   人は画面の ⚙設定 → サーバー保存の一覧 → chatgpt-dot → 「読み込む」で引き継ぎ、そのあとは自分の保存として続ける。
  * ・呼び出しはすべて管理画面の「操作の記録」に残す（成功・失敗・断った理由。本文と秘密は残さない）。
  */
-import { botAuth, botLog, json, BOT_OWNER } from "../../_shared/bot.js";
+import { botAuth, botLog, botAllowed, botCount, json, BOT_OWNER } from "../../_shared/bot.js";
 import { scoped } from "../../_shared/store.js";
 import { jstDate } from "../../_shared/acl.js";
 import { putManifest } from "../state.js";
@@ -47,7 +47,9 @@ export async function onRequest(context) {
   const date = url.searchParams.get("date") || "";
   const t0 = Date.now();
   const base = { button: `dot ${request.method} ${op || "-"}`, path: url.pathname, method: request.method, date };
+  let press = "";
   const done = (body, status = 200, extra = {}) => {
+    if (body.ok && status === 200) botCount(context, base.button, press);
     botLog(context, { ...base, status, result: body.ok ? (body.duplicate ? "成功（同じ印のやり直し）" : "成功") : "失敗・止めた", note: body.ok ? "" : body.error || "", ms: Date.now() - t0, ...extra });
     return json(body, status);
   };
@@ -58,6 +60,10 @@ export async function onRequest(context) {
     return json({ ok: false, error: auth.error }, auth.status);
   }
   if (!env.STATE) return done({ ok: false, error: "R2（STATE）が紐づいていません" }, 503);
+  // 管理画面のアカウントごとの設定（時間帯・使わせない・1日の上限）。書き戻しは requestId を押した1回として数える
+  if (request.method === "PUT") { try { press = String((await request.clone().json()).requestId || "").replace(/[^0-9a-z]/gi, "").slice(0, 24); } catch (e) {} }
+  const stop = await botAllowed(env, base.button, press);
+  if (stop) return done({ ok: false, error: stop.error, limited: true }, stop.status);
   const bucket = scoped(env.STATE, BOT_OWNER);
   const today = jstDate();
 
@@ -69,6 +75,7 @@ export async function onRequest(context) {
       if (!env.ASSETS) return done({ ok: false, error: "画像を読めません" }, 500);
       const r = await env.ASSETS.fetch(new URL("/preview_p2.png", url.origin));
       botLog(context, { ...base, status: r.status, result: r.ok ? "成功" : "失敗", ms: Date.now() - t0 });
+      if (r.ok) botCount(context, base.button, "");
       return new Response(r.body, { status: r.status, headers: { "content-type": "image/png", "cache-control": "no-store", "content-disposition": 'attachment; filename="ssg-sample.png"' } });
     }
 
