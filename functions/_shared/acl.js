@@ -16,6 +16,7 @@ export const CATEGORIES = {
   transcribe: "文字起こし",
   fetch: "データ取得",
   save: "作業の保存",
+  bot: "dot（ChatGPT）の入口",   // functions/api/bot（2026-12-03）
 };
 // 回数の上限を付けられるもの（保存は記録だけ）
 export const LIMITABLE = ["ai", "tts", "image", "transcribe", "fetch"];
@@ -225,7 +226,7 @@ export async function logDates(env) {
 // KEEP_LOG_DAYS 日より前の記録・回数を消す（管理画面を開いたときについでに行う）
 export async function cleanupOld(env) {
   const limit = jstDate(new Date(jstNow().getTime() - KEEP_LOG_DAYS * 86400000));
-  for (const base of ["acl/log/", "acl/usage/"]) {
+  for (const base of ["acl/log/", "acl/usage/", "bot/req/"]) {
     const r = await env.STATE.list({ prefix: base, delimiter: "/" });
     for (const p of r.delimitedPrefixes || []) {
       const d = p.slice(base.length, -1);

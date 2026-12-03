@@ -141,6 +141,53 @@ async function amount(bucket, date, lsName, idb) {
   return n;
 }
 
+// 目録を置く（画面の保存 PUT /api/state?date=D と、dot の入口 functions/api/bot が使う。2026-12-03 に切り出し、中身は同じ）
+// body＝{ ls, idb, baseRev, force, allowShrink, mark, baseDate, step }。戻り値 { body, status }
+export async function putManifest(bucket, date, body) {
+  // 別の端末が先に置いていたら、上書きせずに知らせる（force のときは上書き）
+  const curObj = await bucket.get(`m/${date}.json`);
+  const cur = curObj ? await curObj.json() : null;
+  const have = cur ? Number(cur.rev) || 0 : 0;
+  if (!body.force && have !== (Number(body.baseRev) || 0)) {
+    return { body: { ok: false, conflict: true, rev: have, updatedAt: cur && cur.updatedAt }, status: 409 };
+  }
+  // 目録が指す中身がそろっているか（置き忘れのまま目録だけ進むと、別の端末で開けなくなる）
+  const refs = [body.ls];
+  for (const rows of Object.values(body.idb)) for (const r of (Array.isArray(rows) ? rows : [])) refs.push(r && r.part);
+  if (refs.some(n => !PART_RE.test(String(n || '')))) return { body: { ok: false, error: '目録の名前の形が違います' }, status: 400 };
+  const exist = new Set((await listAll(bucket, `p/${date}/`)).map(o => o.key));
+  const missing = [...new Set(refs)].filter(n => !exist.has(`p/${date}/${n}`));
+  if (missing.length) return { body: { ok: false, missing }, status: 422 };
+
+  // 前の作業より大きく減る（半分以下になる）保存は、allowShrink（画面で「上書きする」を選んだとき）が無ければ上書きしない。
+  // 前の作業はサーバーにそのまま残る（2026-11-14 すみぽん「空からスタートになったら上書きせず、前をサーバーに残す」）
+  const newAmount = await amount(bucket, date, body.ls, body.idb);
+  // 中身が何も無い作業は保存しない（2026-11-14）
+  if (newAmount === 0) return { body: { ok: false, empty: true, error: '中身が無いので保存しません' }, status: 422 };
+  if (cur && !body.allowShrink) {
+    const curAmount = Number.isFinite(Number(cur.amount)) ? Number(cur.amount) : await amount(bucket, date, cur.ls, cur.idb);
+    if (curAmount > 0 && newAmount <= Math.floor(curAmount / 2)) {
+      return { body: { ok: false, shrink: true, curAmount, newAmount, rev: have, updatedAt: cur.updatedAt }, status: 409 };
+    }
+  }
+  const now = new Date().toISOString();
+  const manifest = { v: 1, date, mark: body.mark === 'fetch' ? 'fetch' : '', amount: newAmount, rev: have + 1, updatedAt: now, baseDate: String(body.baseDate || ''), step: String(body.step || ''), ls: body.ls, idb: body.idb };
+  await bucket.put(`m/${date}.json`, JSON.stringify(manifest), {
+    httpMetadata: { contentType: 'application/json' },
+    customMetadata: { rev: String(manifest.rev), updatedAt: now, baseDate: manifest.baseDate, amount: String(newAmount) },
+  });
+  // 前の目録を前の版として残し（2026-11-16）、今の版にも前の版にも無い中身を消す
+  await rotate(bucket, date, cur, { force: !!body.force, allowShrink: !!body.allowShrink, baseDate: manifest.baseDate, mark: manifest.mark }, refs);
+  // 新しい順で KEEP_DAYS 日より前の日を消す
+  const all = await days(bucket);
+  for (const d of all.slice(KEEP_DAYS)) {
+    await bucket.delete(`m/${d.date}.json`);
+    await delPrefix(bucket, `p/${d.date}/`);
+    await delPrefix(bucket, `h/${d.date}/`);
+  }
+  return { body: { ok: true, rev: manifest.rev, updatedAt: now }, status: 200 };
+}
+
 export async function onRequestGet(context) {
   const g = guard(context); if (g) return g;
   const sc = pick(context, false); if (sc.error) return json({ ok: false, error: sc.error }, 403);
@@ -211,49 +258,8 @@ export async function onRequestPut(context) {
     let body;
     try { body = await context.request.json(); } catch (e) { return json({ ok: false, error: '内容を読み取れませんでした' }, 400); }
     if (!body || typeof body.ls !== 'string' || !body.idb || typeof body.idb !== 'object') return json({ ok: false, error: '目録の形が違います' }, 400);
-
-    // 別の端末が先に置いていたら、上書きせずに知らせる（force のときは上書き）
-    const curObj = await bucket.get(`m/${date}.json`);
-    const cur = curObj ? await curObj.json() : null;
-    const have = cur ? Number(cur.rev) || 0 : 0;
-    if (!body.force && have !== (Number(body.baseRev) || 0)) {
-      return json({ ok: false, conflict: true, rev: have, updatedAt: cur && cur.updatedAt }, 409);
-    }
-    // 目録が指す中身がそろっているか（置き忘れのまま目録だけ進むと、別の端末で開けなくなる）
-    const refs = [body.ls];
-    for (const rows of Object.values(body.idb)) for (const r of (Array.isArray(rows) ? rows : [])) refs.push(r && r.part);
-    if (refs.some(n => !PART_RE.test(String(n || '')))) return json({ ok: false, error: '目録の名前の形が違います' }, 400);
-    const exist = new Set((await listAll(bucket, `p/${date}/`)).map(o => o.key));
-    const missing = [...new Set(refs)].filter(n => !exist.has(`p/${date}/${n}`));
-    if (missing.length) return json({ ok: false, missing }, 422);
-
-    // 前の作業より大きく減る（半分以下になる）保存は、allowShrink（画面で「上書きする」を選んだとき）が無ければ上書きしない。
-    // 前の作業はサーバーにそのまま残る（2026-11-14 すみぽん「空からスタートになったら上書きせず、前をサーバーに残す」）
-    const newAmount = await amount(bucket, date, body.ls, body.idb);
-    // 中身が何も無い作業は保存しない（2026-11-14）
-    if (newAmount === 0) return json({ ok: false, empty: true, error: '中身が無いので保存しません' }, 422);
-    if (cur && !body.allowShrink) {
-      const curAmount = Number.isFinite(Number(cur.amount)) ? Number(cur.amount) : await amount(bucket, date, cur.ls, cur.idb);
-      if (curAmount > 0 && newAmount <= Math.floor(curAmount / 2)) {
-        return json({ ok: false, shrink: true, curAmount, newAmount, rev: have, updatedAt: cur.updatedAt }, 409);
-      }
-    }
-    const now = new Date().toISOString();
-    const manifest = { v: 1, date, mark: body.mark === 'fetch' ? 'fetch' : '', amount: newAmount, rev: have + 1, updatedAt: now, baseDate: String(body.baseDate || ''), step: String(body.step || ''), ls: body.ls, idb: body.idb };
-    await bucket.put(`m/${date}.json`, JSON.stringify(manifest), {
-      httpMetadata: { contentType: 'application/json' },
-      customMetadata: { rev: String(manifest.rev), updatedAt: now, baseDate: manifest.baseDate, amount: String(newAmount) },
-    });
-    // 前の目録を前の版として残し（2026-11-16）、今の版にも前の版にも無い中身を消す
-    await rotate(bucket, date, cur, { force: !!body.force, allowShrink: !!body.allowShrink, baseDate: manifest.baseDate, mark: manifest.mark }, refs);
-    // 新しい順で KEEP_DAYS 日より前の日を消す
-    const all = await days(bucket);
-    for (const d of all.slice(KEEP_DAYS)) {
-      await bucket.delete(`m/${d.date}.json`);
-      await delPrefix(bucket, `p/${d.date}/`);
-      await delPrefix(bucket, `h/${d.date}/`);
-    }
-    return json({ ok: true, rev: manifest.rev, updatedAt: now });
+    const r = await putManifest(bucket, date, body);
+    return json(r.body, r.status);
   } catch (e) {
     return json({ ok: false, error: String(e && e.message ? e.message : e) }, 500);
   }

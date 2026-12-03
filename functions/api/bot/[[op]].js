@@ -1,0 +1,142 @@
+/**
+ * dot（ChatGPT）の入口：まず「つながるか」を確かめるための最小限（2026-12-03）
+ *
+ *   GET  /api/bot/whoami               … dot として通ったか（保存先の名前と、日本時間の今日）
+ *   GET  /api/bot/day?date=D           … dot の保存の D の様子（版 rev・更新時刻・欄ごとの字数。本文は返さない）
+ *   GET  /api/bot/field?date=D&name=X  … 欄 X の本文（書き戻したあとの確認用）
+ *   PUT  /api/bot/field?date=D         … 欄に書き戻す。本文は JSON { name, text, baseRev, requestId }
+ *                                        ・baseRev は直前に day で見た rev（まだ無い日は 0）。違えば 409 で止める（上書きしない）
+ *                                        ・requestId は1回の書き戻しごとの印（英数字・-_ の 8〜64 字）。同じ印のやり直しは書かずに前の結果を返す
+ *   GET  /api/bot/sample-image         … 画像（PNG）の受け渡しを確かめるための見本
+ *
+ * ・認証は functions/_shared/bot.js（Access のサービストークン）。人のログインでは使えない。
+ * ・書けるのは dot の保存先（u/chatgpt-dot/）の、日本時間の今日の日、決まった欄だけ。ほかのアカウント・前の日には書かない。
+ * ・保存は画面の保存と同じ処理（state.js の putManifest）を通すので、版・前の版（5世代）・中身が減る保存の止め方も同じ。
+ *   人は画面の ⚙設定 → サーバー保存の一覧 → chatgpt-dot → 「読み込む」で引き継ぎ、そのあとは自分の保存として続ける。
+ * ・呼び出しはすべて管理画面の「操作の記録」に残す（成功・失敗・断った理由。本文と秘密は残さない）。
+ */
+import { botAuth, botLog, json, BOT_OWNER } from "../../_shared/bot.js";
+import { scoped } from "../../_shared/store.js";
+import { jstDate } from "../../_shared/acl.js";
+import { putManifest } from "../state.js";
+
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const REQ_RE = /^[A-Za-z0-9_-]{8,64}$/;
+const MAX_TEXT = 200000;
+const PREFIX = "ssg_";
+const DBS = ["ssg-images", "kessan-viz-audio", "ssg-bgm"];   // 画面の SSG_STATE_DBS と同じ
+// 書き戻してよい欄（画面の欄の id → 名前）。つながりの確認では ② のレポート欄だけ
+const WRITABLE = { autoFcReport: "② ファクトチェックのレポート" };
+
+async function hex(s) {
+  const h = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s));
+  return [...new Uint8Array(h)].map((b) => b.toString(16).padStart(2, "0")).join("").slice(0, 40);
+}
+async function readDay(bucket, date) {
+  const mo = await bucket.get(`m/${date}.json`);
+  if (!mo) return { man: null, ls: {} };
+  const man = await mo.json();
+  const lo = await bucket.get(`p/${date}/${man.ls}`);
+  return { man, ls: lo ? JSON.parse(await lo.text()) : {} };
+}
+
+export async function onRequest(context) {
+  const { request, env, params } = context;
+  const op = (Array.isArray(params.op) ? params.op : [params.op]).filter(Boolean).join("/");
+  const url = new URL(request.url);
+  const date = url.searchParams.get("date") || "";
+  const t0 = Date.now();
+  const base = { button: `dot ${request.method} ${op || "-"}`, path: url.pathname, method: request.method, date };
+  const done = (body, status = 200, extra = {}) => {
+    botLog(context, { ...base, status, result: body.ok ? (body.duplicate ? "成功（同じ印のやり直し）" : "成功") : "失敗・止めた", note: body.ok ? "" : body.error || "", ms: Date.now() - t0, ...extra });
+    return json(body, status);
+  };
+
+  const auth = await botAuth(context);
+  if (!auth.ok) {
+    botLog(context, { ...base, status: auth.status, result: "断った", note: auth.error });
+    return json({ ok: false, error: auth.error }, auth.status);
+  }
+  if (!env.STATE) return done({ ok: false, error: "R2（STATE）が紐づいていません" }, 503);
+  const bucket = scoped(env.STATE, BOT_OWNER);
+  const today = jstDate();
+
+  try {
+    if (op === "whoami" && request.method === "GET") {
+      return done({ ok: true, owner: BOT_OWNER, today, writable: WRITABLE });
+    }
+    if (op === "sample-image" && request.method === "GET") {
+      if (!env.ASSETS) return done({ ok: false, error: "画像を読めません" }, 500);
+      const r = await env.ASSETS.fetch(new URL("/preview_p2.png", url.origin));
+      botLog(context, { ...base, status: r.status, result: r.ok ? "成功" : "失敗", ms: Date.now() - t0 });
+      return new Response(r.body, { status: r.status, headers: { "content-type": "image/png", "cache-control": "no-store", "content-disposition": 'attachment; filename="ssg-sample.png"' } });
+    }
+
+    if (!DATE_RE.test(date)) return done({ ok: false, error: "date=YYYY-MM-DD を付けてください" }, 400);
+
+    if (op === "day" && request.method === "GET") {
+      const { man, ls } = await readDay(bucket, date);
+      if (!man) return done({ ok: true, date, exists: false, rev: 0 });
+      const fields = {};
+      for (const [k, v] of Object.entries(ls)) if (k.startsWith(PREFIX) && typeof v === "string") fields[k.slice(PREFIX.length)] = v.length;
+      return done({ ok: true, date, exists: true, rev: man.rev, updatedAt: man.updatedAt, baseDate: man.baseDate, step: man.step, amount: man.amount, fields });
+    }
+
+    if (op === "field" && request.method === "GET") {
+      const name = url.searchParams.get("name") || "";
+      if (!/^[A-Za-z0-9_]{1,40}$/.test(name)) return done({ ok: false, error: "name を付けてください" }, 400);
+      const { man, ls } = await readDay(bucket, date);
+      if (!man) return done({ ok: false, error: "その日の保存はありません" }, 404);
+      const v = ls[PREFIX + name];
+      return done({ ok: true, date, rev: man.rev, name, text: typeof v === "string" ? v : "", exists: typeof v === "string" });
+    }
+
+    if (op === "field" && request.method === "PUT") {
+      // 書けるのは日本時間の今日だけ（前の日の作業を書き換えない）
+      if (date !== today && !(env.BOT_DEV_LOCAL === "1" && auth.client === "local-dev")) {
+        return done({ ok: false, error: `書けるのは今日（${today}）の作業だけです` }, 403);
+      }
+      let b;
+      try { b = await request.json(); } catch (e) { return done({ ok: false, error: "内容を読み取れませんでした" }, 400); }
+      const name = String((b && b.name) || "");
+      const text = b && b.text;
+      const baseRev = Number(b && b.baseRev);
+      const reqId = String((b && b.requestId) || "");
+      if (!Object.hasOwn(WRITABLE, name)) return done({ ok: false, error: `この欄には書けません（書ける欄：${Object.keys(WRITABLE).join("・")}）` }, 403, { field: name });
+      if (typeof text !== "string" || !text.trim() || text.length > MAX_TEXT) return done({ ok: false, error: "text が空か長すぎます" }, 400, { field: name });
+      if (!Number.isInteger(baseRev) || baseRev < 0) return done({ ok: false, error: "baseRev（直前に見た版）を付けてください" }, 400, { field: name });
+      if (!REQ_RE.test(reqId)) return done({ ok: false, error: "requestId（英数字・-_ の 8〜64 字）を付けてください" }, 400, { field: name });
+
+      // 同じ印のやり直しなら書かない（二重の書き込みを防ぐ）
+      const textHash = await hex("t\n" + text);
+      const reqKey = `bot/req/${date}/${reqId}.json`;
+      const prev = await env.STATE.get(reqKey);
+      if (prev) {
+        const p = await prev.json();
+        if (p.field === name && p.textHash === textHash) return done({ ok: true, duplicate: true, date, rev: p.rev, name }, 200, { field: name, rev: p.rev });
+        return done({ ok: false, error: "同じ requestId で別の内容が送られました（書いていません）" }, 409, { field: name });
+      }
+
+      const { man, ls } = await readDay(bucket, date);
+      const have = man ? Number(man.rev) || 0 : 0;
+      if (have !== baseRev) return done({ ok: false, conflict: true, rev: have, updatedAt: man && man.updatedAt, error: `版が変わっています（いま ${have}、送られたのは ${baseRev}）。上書きせずに止めました` }, 409, { field: name });
+
+      // 画面と同じ形（ssg_<欄> を名前順に並べた JSON、名前は "ls\n"+本文 の SHA-256 先頭40字）で中身を置く
+      const next = Object.assign({}, ls, { [PREFIX + name]: text });
+      const sorted = {};
+      for (const k of Object.keys(next).sort()) sorted[k] = next[k];
+      const lsText = JSON.stringify(sorted);
+      const lsName = await hex("ls\n" + lsText);
+      await bucket.put(`p/${date}/${lsName}`, lsText, { httpMetadata: { contentType: "application/json" } });
+      const idb = man ? man.idb : Object.fromEntries(DBS.map((n) => [n, []]));
+      const r = await putManifest(bucket, date, { ls: lsName, idb, baseRev, baseDate: (man && man.baseDate) || date, step: (man && man.step) || "2", mark: "" });
+      if (r.status !== 200) return done(Object.assign({ error: "保存できませんでした" }, r.body), r.status, { field: name });
+      await env.STATE.put(reqKey, JSON.stringify({ field: name, textHash, rev: r.body.rev, at: new Date().toISOString() }), { httpMetadata: { contentType: "application/json" } });
+      return done({ ok: true, date, rev: r.body.rev, updatedAt: r.body.updatedAt, name, chars: text.length }, 200, { field: name, rev: r.body.rev, chars: text.length });
+    }
+
+    return done({ ok: false, error: "その操作はありません" }, 404);
+  } catch (e) {
+    return done({ ok: false, error: String(e && e.message ? e.message : e) }, 500);
+  }
+}
