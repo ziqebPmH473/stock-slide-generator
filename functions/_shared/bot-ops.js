@@ -34,6 +34,7 @@ export const BUTTONS = {
   FINISH: "② ChatGPT完了（次へ）",
   NEWS_IMG: "📋 ニュース画像",
   READINGS: "🔤 読み替え（台本）",
+  SCREEN_AI: "一言・まとめを AI で作る",
 };
 const B = BUTTONS;
 // 往復の組：fc＝② ファクトチェック、script＝①台本、rest＝②サムネ/X・③スライド文章（画面の「ChatGPTで手動」）
@@ -210,7 +211,7 @@ export async function press(ctx, req) {
   let out = {}, mark = "", step = "";
   const g0 = String(req.group || "");
   // 押したボタンの組。CK・FCCK・修正・記録は group（fc／script／rest）で分ける。無ければ ②（fc）
-  const NO_GROUP = [B.FETCH, B.FINISH, B.NEWS_IMG, B.READINGS];
+  const NO_GROUP = [B.FETCH, B.FINISH, B.NEWS_IMG, B.READINGS, B.SCREEN_AI];
   const group = GROUP_OF_PASTE[req.button] || (req.button === B.ANALYSIS ? "fc" : (g0 || "fc"));
   if (!GROUPS[group]) throw new Stop(400, `group は ${Object.keys(GROUPS).join("・")} のどれかです`);
   const log = (o) => flow.log.push(Object.assign({ at: now, button: req.button }, NO_GROUP.includes(req.button) ? {} : { group }, o));
@@ -222,6 +223,26 @@ export async function press(ctx, req) {
   // ①台本・②③ の作成のプロンプト（出力形式の指定なし。CK の「指示」にも使う）
   const manualBase = async (k) => { await getLookup(); return core.ssgManualBase(k, true, plainVars(date), slashDate(date), resOf(ls[PREFIX + "autoFcReport"] || "")); };
   const scriptFull = () => core.autoStripScriptTags(core.ssgScriptJoin(ls[PREFIX + "autoScriptOut"], ls[PREFIX + "autoScriptOut2"])).trim();
+  // 冒頭の一言・まとめ（ツールの AI。画面の「一言・まとめを AI で作る」と同じ）。
+  // AI の答えが JSON の形で読めなかったときは、もう一度だけ頼み直す（2026-12-03。1回目で崩れることがあったため）
+  const screenAi = async (saved) => {
+    await getLookup();
+    const resources = resOf(ls[PREFIX + "autoFcReport"] || "")().concat([{ label: "台本", text: scriptFull() }, { label: "スライド文章", text: ls[PREFIX + "mainInput"] || "" }]);
+    const models = core.ssgModelChain("low", ls[PREFIX + "autoModelOverride"] || "");
+    let aiError = null, tries = 0;
+    for (let i = 0; i < 2; i++) {
+      tries = i + 1;
+      try {
+        const d = await callAnalyze(ctx, { prompt: core.VID_SCREEN_PROMPT, resources, temperature: 0.3, models, json: true });
+        if (!d.ok) throw Object.assign(new Error(d.error || "画面の文を作れませんでした"), { noRetry: true });
+        const sc = core.ssgParseScreenText(d.text);
+        if (sc.headline) saved.data.headline = sc.headline;
+        saved.data.summary = sc.summary;
+        return { ai: { model: d.model, fellBack: !!d.fellBack, firstModel: models[0], claudeError: d.claudeError || undefined, tries }, aiError: null };
+      } catch (e) { aiError = String(e.message || e); if (e.noRetry) break; }
+    }
+    return { ai: null, aiError, aiTries: tries };
+  };
 
   switch (req.button) {
     case B.FETCH: {
@@ -378,24 +399,13 @@ export async function press(ctx, req) {
       const raw = core.ssgScriptJoin(ls[PREFIX + "autoScriptOut"], ls[PREFIX + "autoScriptOut2"]);
       const vb = core.ssgVidBuild({ text: textS, months, date: vdate, histFull, raw, prev, builtAt: now });
       const saved = vb.saved;
-      await getLookup();
-      const resources = resOf(ls[PREFIX + "autoFcReport"] || "")().concat([{ label: "台本", text: scriptFull() }, { label: "スライド文章", text: textS }]);
-      const models = core.ssgModelChain("low", ls[PREFIX + "autoModelOverride"] || "");
-      let ai = null, aiError = null;
-      try {
-        const d = await callAnalyze(ctx, { prompt: core.VID_SCREEN_PROMPT, resources, temperature: 0.3, models, json: true });
-        if (!d.ok) throw new Error(d.error || "画面の文を作れませんでした");
-        const sc = core.ssgParseScreenText(d.text);
-        if (sc.headline) saved.data.headline = sc.headline;
-        saved.data.summary = sc.summary;
-        ai = { model: d.model, fellBack: !!d.fellBack, firstModel: models[0], claudeError: d.claudeError || undefined };
-      } catch (e) { aiError = String(e.message || e); }
+      const { ai, aiError } = await screenAi(saved);
       ls[PREFIX + "video"] = JSON.stringify(saved);
       flow.finished = { at: now, model: ai && ai.model };
       step = "v";
       log({ kind: "finish", model: ai && ai.model, aiError });
       out = { scenes: scenesOf(saved), video: { date: saved.data.date, noScript: vb.noScript, headline: saved.data.headline, summary: !!saved.data.summary },
-        ai, aiError, next: `${B.NEWS_IMG} → ${B.READINGS}` };
+        ai, aiError, next: aiError ? `${B.SCREEN_AI}（一言・まとめだけやり直す）→ ${B.NEWS_IMG} → ${B.READINGS}` : `${B.NEWS_IMG} → ${B.READINGS}` };
       break;
     }
     case B.NEWS_IMG: {
@@ -403,6 +413,18 @@ export async function press(ctx, req) {
       const news = val("autoFcReport");
       out = { prompt: core.ssgNewsImagePrompt(ls[PREFIX + "autoFcReport"] || ""), warning: news ? undefined : "② のレポート欄が空です（材料なしのプロンプトになります）" };
       log({ kind: "prompt" });
+      break;
+    }
+    case B.SCREEN_AI: {
+      // 一言・まとめだけ作り直す（ChatGPT完了で aiError になったとき用。動画のデータはそのまま）
+      notAwaiting();
+      const saved = videoOf(ls);
+      if (!saved || !saved.data) throw new Stop(409, `先に「${B.FINISH}」で動画のデータを作ってください`);
+      const { ai, aiError } = await screenAi(saved);
+      if (ai) ls[PREFIX + "video"] = JSON.stringify(saved);
+      step = "v";
+      log({ kind: "screenAi", model: ai && ai.model, aiError });
+      out = { ai, aiError, scenes: ai ? scenesOf(saved) : undefined, video: { headline: saved.data.headline, summary: !!saved.data.summary } };
       break;
     }
     case B.READINGS: {

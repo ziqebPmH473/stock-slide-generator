@@ -615,7 +615,7 @@ function ssgVidBuild(a){
 // 冒頭の一言・まとめの AI の返答 → { headline, summary }
 function ssgParseScreenText(text){
   const m=String(text||'').match(/\{[\s\S]*\}/); if(!m) throw new Error('画面の文の形が読めませんでした');
-  const o=JSON.parse(m[0].replace(/,\s*([}\]])/g,'$1'));
+  let o; try{ o=JSON.parse(m[0].replace(/,\s*([}\]])/g,'$1')); }catch(e){ throw new Error('AI の答えを JSON の形で読めませんでした（'+e.message+'）'); }
   const stocks=a=>(Array.isArray(a)?a:[]).slice(0,3).map(x=>({ code:String(x&&x.code||'').trim(), show:(x&&x.show)==='contrib'?'contrib':'pct' })).filter(x=>x.code);
   return { headline:String(o.headline||'').trim(), summary:{ feature:String(o.feature||'').trim(), closing:String(o.closing||'').trim()||null, points:(Array.isArray(o.points)?o.points:[]).slice(0,3).map(x=>({ title:String(x.title||'').trim(), body:String(x.body||'').trim(), stocks:stocks(x.stocks) })).filter(x=>x.title) } };
 }

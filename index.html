@@ -687,10 +687,10 @@ Appier G|4180|818|+96|+13.30%
     <div style="border-top:1px solid var(--border);margin-top:8px;padding-top:8px;">
       <div class="auto-row"><strong style="font-size:12px;color:var(--text);">サーバー保存（別の端末で続きから）</strong>
         <button class="btn-mini" onclick="ssgSyncRefreshList()">↻</button>
-        <span id="ssgSyncStatus" style="font-size:11px;color:var(--muted);"></span></div>
-      <div id="ssgSyncList" style="margin-top:4px;"></div>
-      <div id="ssgSyncOthers"></div>
-      <p style="margin-bottom:0;">作業は営業日（基準日の営業日。土日・祝日は直前の営業日）ごとに保存します。たとえば 10/18（日）に作っても 10/16（金）の回として残ります。最初にプロンプトをコピーした時点から自動でサーバーにも保存します（日付が入っただけでは保存しません）。保存先はアカウントごとに分かれていて（2026-11-16 から）、ほかのアカウント（AI など）の保存で上書きされることはありません。<strong>開いたときに自動で読み込むことはしません。</strong>別の端末で続きをするときは、この一覧の「開く」（自分の保存）か「読み込む」（ほかのアカウント・前の共有の保存）を押してください。読み込んだ内容は自分の保存先に入り、相手の保存は変わりません。サーバーには直近10営業日分と、1日ごとに前の版（5世代＋基準日・日の変わり目などで別に3世代）が残ります。基準日を変えたときは、次にプロンプトをコピーした時点から、その営業日の回として保存します。</p>
+        <span id="ssgSyncStatus" style="font-size:12px;color:var(--muted);"></span></div>
+      <div id="ssgSyncList" style="margin-top:4px;font-size:12px;"></div>
+      <div id="ssgSyncOthers" style="font-size:12px;"></div>
+      <p style="margin:8px 0 0;font-size:12px;color:var(--muted);">営業日ごとに保存（自分の分は直近10日）。開いたときに自動では読み込みません。ほかのアカウントの保存は「読み込む」で自分の保存先に写します。</p>
     </div>
     <!-- 管理画面への入口は管理者にだけ出す（/api/admin?me=1 で確かめてから表示。2026-11-14） -->
     <div class="admin-only" style="display:none;border-top:1px solid var(--border);margin-top:8px;padding-top:8px;">
@@ -4104,29 +4104,38 @@ function ssgSyncNotice(msg, day){
   el.innerHTML=`<span>${autoEsc(msg)}</span><button class="btn-mini" onclick="ssgSyncOpenDay('${autoEsc(day)}')">読み込む</button><button class="btn-mini" onclick="ssgSyncNoticeHide()">このまま続ける</button>`;
 }
 function ssgSyncNoticeHide(){ const el=document.getElementById('ssgSyncNotice'); if(el) el.remove(); }
+// 一覧の行。3日より前の日は「それより前」にたたむ（消さない。2026-12-03 すみぽん）
+const SSG_SYNC_OPEN_DAYS=3;
+function ssgSyncRows(days, rowFn){
+  const lim=new Date(Date.now()+9*3600e3-SSG_SYNC_OPEN_DAYS*86400e3).toISOString().slice(0,10);   // 日本時間で今日から3日前
+  const recent=days.filter(d=>d.date>=lim), old=days.filter(d=>d.date<lim);
+  return recent.map(rowFn).join('')
+    +(old.length?`<details style="margin-top:2px;"><summary style="cursor:pointer;color:var(--muted);">それより前（${old.length}日分）</summary>${old.map(rowFn).join('')}</details>`:'');
+}
+const ssgSyncWhen=iso=>new Date(iso).toLocaleString('ja-JP',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'});
+const ssgSyncWd=iso=>'日月火水木金土'[new Date(iso+'T00:00:00').getDay()];
 // ほかのアカウント・分ける前の共有の保存（読み込むだけ。読み込んだ内容は自分の保存先に入る。2026-11-16）
 async function ssgSyncRenderOthers(){
   const el=document.getElementById('ssgSyncOthers'); if(!el) return;
   try{
     const r=await ssgSyncApi('owners=1'); if(!r.ok){ el.innerHTML=''; return; }
-    const when=iso=>new Date(iso).toLocaleString('ja-JP',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'});
     const others=(r.owners||[]).filter(o=>!o.me && (o.days||[]).length);
-    el.innerHTML=others.length?'<div style="font-size:11px;color:var(--muted);margin-top:8px;">ほかのアカウント・前の共有の保存（読み込むだけ。読み込んだ内容は自分の保存先に入ります）</div>'+others.map(o=>{
-      const name=o.shared?'共有（11/16 にアカウントごとに分ける前の保存）':o.owner;
+    el.innerHTML=others.map(o=>{
+      const name=o.shared?'共有（11/16 より前の保存）':o.owner;
       const days=(o.days||[]).filter(d=>ssgBizDayOf(d.date)===d.date);
-      return `<div style="font-size:11px;margin-top:4px;font-weight:bold;">${autoEsc(name)}</div>`+days.map(d=>`<div class="auto-row" style="gap:8px;font-size:11px;"><span style="min-width:110px;">${autoEsc(d.date)}</span><span style="color:var(--muted);">最終保存 ${autoEsc(when(d.updatedAt))}</span><button class="btn-mini" onclick="ssgSyncOpenDay('${autoEsc(d.date)}','${autoEsc(o.owner)}')">読み込む</button><button class="btn-mini" onclick="ssgSyncShowGens('${autoEsc(d.date)}','${autoEsc(o.owner)}')">前の版</button></div><div id="ssgGens-${autoEsc(o.owner)}-${autoEsc(d.date)}" style="margin:0 0 6px 16px;font-size:11px;"></div>`).join('');
-    }).join(''):'';
+      const row=d=>`<div class="auto-row" style="gap:8px;"><span style="min-width:120px;">${autoEsc(d.date)}（${ssgSyncWd(d.date)}）</span><span style="color:var(--muted);min-width:150px;">最終保存 ${autoEsc(ssgSyncWhen(d.updatedAt))}</span><button class="btn-mini" onclick="ssgSyncOpenDay('${autoEsc(d.date)}','${autoEsc(o.owner)}')">読み込む</button><button class="btn-mini" onclick="ssgSyncShowGens('${autoEsc(d.date)}','${autoEsc(o.owner)}')">前の版</button></div><div id="ssgGens-${autoEsc(o.owner)}-${autoEsc(d.date)}" style="margin:0 0 6px 16px;"></div>`;
+      return `<div style="margin-top:8px;font-weight:bold;">${autoEsc(name)}</div>`+ssgSyncRows(days, row);
+    }).join('');
   }catch(e){ el.innerHTML=''; }
 }
 function ssgSyncRenderDays(days){
   ssgSyncRenderOthers();
   const el=document.getElementById('ssgSyncList'); if(!el) return;
   const cur=ssgSyncGet().day||'';
-  const when=iso=>new Date(iso).toLocaleString('ja-JP',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'});
-  const wd=iso=>'日月火水木金土'[new Date(iso+'T00:00:00').getDay()];
   days=days.filter(d=>ssgBizDayOf(d.date)===d.date);   // 前の版の日付（作業した日）のものは出さない（開いたときに営業日の日付で保存し直す）
-  el.innerHTML=days.length?days.map(d=>`<div class="auto-row" style="gap:8px;font-size:11px;"><span style="min-width:110px;">${autoEsc(d.date)}（${wd(d.date)}）</span><span style="color:var(--muted);">最終保存 ${autoEsc(when(d.updatedAt))}</span>${d.date===cur?'<span style="color:var(--muted);">（いま開いている日）</span>':`<button class="btn-mini" onclick="ssgSyncOpenDay('${autoEsc(d.date)}')">開く</button>`}<button class="btn-mini" onclick="ssgSyncShowGens('${autoEsc(d.date)}')" title="上書きされる前の版（5世代）を見る・戻す">前の版</button></div><div id="ssgGens-${autoEsc(d.date)}" style="margin:0 0 6px 16px;font-size:11px;"></div>`).join('')
-    :'<span style="font-size:11px;color:var(--muted);">まだありません</span>';
+  const row=d=>`<div class="auto-row" style="gap:8px;"><span style="min-width:120px;">${autoEsc(d.date)}（${ssgSyncWd(d.date)}）</span><span style="color:var(--muted);min-width:150px;">最終保存 ${autoEsc(ssgSyncWhen(d.updatedAt))}</span>${d.date===cur?'<span style="color:var(--muted);">（いま開いている日）</span>':`<button class="btn-mini" onclick="ssgSyncOpenDay('${autoEsc(d.date)}')">開く</button>`}<button class="btn-mini" onclick="ssgSyncShowGens('${autoEsc(d.date)}')" title="上書きされる前の版（5世代）を見る・戻す">前の版</button></div><div id="ssgGens-${autoEsc(d.date)}" style="margin:0 0 6px 16px;"></div>`;
+  el.innerHTML=days.length?'<div style="font-weight:bold;">自分</div>'+ssgSyncRows(days, row)
+    :'<span style="color:var(--muted);">まだありません</span>';
 }
 // 前の版（2026-11-16）：サーバーは上書きの前の版を1日ごとに5世代（30分ごとに1世代）＋基準日・日が変わったときなどの版を別に3世代残す
 const SSG_GEN_REASON={ fetch:'データ取得の直後', beforeFetch:'データ取得の前', time:'30分ごと', first:'最初の版', baseDate:'基準日が変わる前', day:'日が変わる前', force:'別の端末で上書きされる前', shrink:'中身が減る前', restore:'前の版に戻す前' };
@@ -4347,10 +4356,14 @@ function vidNarration(){ return ssgVidNarration(autoScriptFullRaw()); }   // ass
 
 async function vidScreenText(){
   const resources=autoBuildResources().concat([{label:'台本', text:autoScriptFull()}, {label:'スライド文章', text:(document.getElementById('mainInput')||{}).value||''}]);
-  const res=await aiFetch('/api/analyze',{ method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ prompt:VID_SCREEN_PROMPT, resources, temperature:0.3, models:autoModelChain('low'), json:true }) });
-  const d=await res.json();
-  if(!d.ok) throw new Error(d.error||'画面の文を作れませんでした');
-  return ssgParseScreenText(d.text);   // assets/ssg-core.js
+  // AI の答えが JSON の形で読めなかったときは、もう一度だけ頼み直す（2026-12-03。dot の入口と同じ）
+  for(let i=0;;i++){
+    const res=await aiFetch('/api/analyze',{ method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ prompt:VID_SCREEN_PROMPT, resources, temperature:0.3, models:autoModelChain('low'), json:true }) });
+    const d=await res.json();
+    if(!d.ok) throw new Error(d.error||'画面の文を作れませんでした');
+    try{ return ssgParseScreenText(d.text); }   // assets/ssg-core.js
+    catch(e){ if(i>=1) throw e; }
+  }
 }
 
 // サムネ（スライド0枚目）を 1920×1080 の画像に
