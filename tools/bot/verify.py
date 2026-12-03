@@ -5,8 +5,9 @@ dot（ChatGPT）の入口のつながり確認（2026-12-03）。dot のクラ�
   python3 tools/bot/verify.py
 
 ・接続先は環境変数 SSG_BOT_BASE（例の形：https://<本番のホスト>）。値はこのファイルにもジョブの指示にも書かない。
-・認証のヘッダー（CF-Access-Client-Id / CF-Access-Client-Secret）は、Codex Cloud の環境の「HTTP secrets（Network secret）」が
-  送信時に差し込む。このスクリプトは秘密を読まない・表示しない。
+・認証：Codex Cloud の環境のシークレット SSG_CF_CLIENT_ID / SSG_CF_CLIENT_SECRET（ドメインを本番のホストに限ったもの）を、
+  ヘッダー CF-Access-Client-Id / CF-Access-Client-Secret に入れて送る。環境の中の値は置き換え用の値で、送るときに本物に差し替わる。
+  （ヘッダーを環境が直接差し込む形なら、この2つは無くてもよい。）このスクリプトは値を表示しない。
 ・やること：dot として通るか → 今日の dot の保存の版を見る → ② のレポート欄に検証用の文を書き戻す → 読み返して一致を確かめる
             → 同じ印でやり直しても二重に書かれないことを確かめる → 見本の PNG を ssg-sample.png に保存する
 ・結果は1行ずつ表示し、最後に「合格」か「不合格（どこで止まったか）」を出す。
@@ -20,6 +21,7 @@ import urllib.request
 import uuid
 
 BASE = os.environ.get("SSG_BOT_BASE", "").rstrip("/")
+AUTH = {"CF-Access-Client-Id": os.environ.get("SSG_CF_CLIENT_ID", ""), "CF-Access-Client-Secret": os.environ.get("SSG_CF_CLIENT_SECRET", "")}
 FIELD = "autoFcReport"
 
 
@@ -28,6 +30,9 @@ def call(method, path, body=None, raw=False):
     req = urllib.request.Request(BASE + "/api/bot/" + path, data=data, method=method)
     if data is not None:
         req.add_header("Content-Type", "application/json")
+    for k, v in AUTH.items():
+        if v:
+            req.add_header(k, v)
     last = None
     for i in range(3):   # 通信の失敗だけやり直す（書き戻しは同じ requestId なので二重にならない）
         try:
@@ -56,6 +61,7 @@ def step(name, ok, detail=""):
 
 def main():
     step("接続先の設定（SSG_BOT_BASE）", bool(BASE), "" if BASE else "環境変数がありません")
+    print(f"    合言葉の変数：SSG_CF_CLIENT_ID {'あり' if AUTH['CF-Access-Client-Id'] else 'なし'}／SSG_CF_CLIENT_SECRET {'あり' if AUTH['CF-Access-Client-Secret'] else 'なし'}（値は表示しません）", flush=True)
     st, d = call("GET", "whoami")
     if st == 200 and not isinstance(d, dict):
         d = {"ok": False}
