@@ -1,0 +1,103 @@
+#!/usr/bin/env python3
+"""
+dot（ChatGPT）がツールのボタンを押すための道具（2026-12-03）。dot のクラウド環境（Codex Cloud の「dot用」）で動かす。
+
+  python3 tools/bot/ssg.py day                                   … 今日の dot の保存の様子（版・次に押すボタン・回数）
+  python3 tools/bot/ssg.py press "① データ取得"
+  python3 tools/bot/ssg.py press "📋 ChatGPT分析プロンプト"      … プロンプトの全文を表示し、prompt.txt にも保存
+  python3 tools/bot/ssg.py press "📋 貼付（ファクトチェックのレポート）" --text-file result.txt
+  python3 tools/bot/ssg.py press "📝 記録（FCCKの結果）" --text-file fcck.txt [--no-issues]
+
+・接続先は環境変数 SSG_BOT_BASE、合言葉は SSG_CF_CLIENT_ID / SSG_CF_CLIENT_SECRET（値は表示しない）。
+・押す前に今の版を読み、その版を baseRev として送る。通信の失敗のやり直しは同じ印（requestId）で送るので二重にならない。
+・止められたとき（順番違い・休場日・権限・版の食い違い）は理由を出して終了コード 1。
+"""
+import argparse
+import json
+import os
+import sys
+import time
+import urllib.error
+import urllib.request
+import uuid
+
+BASE = os.environ.get("SSG_BOT_BASE", "").rstrip("/")
+AUTH = {"CF-Access-Client-Id": os.environ.get("SSG_CF_CLIENT_ID", ""), "CF-Access-Client-Secret": os.environ.get("SSG_CF_CLIENT_SECRET", "")}
+UA = "ssg-dot/1.0"
+
+
+def call(method, path, body=None):
+    data = json.dumps(body).encode("utf-8") if body is not None else None
+    req = urllib.request.Request(BASE + "/api/bot/" + path, data=data, method=method, headers={"User-Agent": UA})
+    if data is not None:
+        req.add_header("Content-Type", "application/json")
+    for k, v in AUTH.items():
+        if v:
+            req.add_header(k, v)
+    last = None
+    for i in range(3):
+        try:
+            with urllib.request.urlopen(req, timeout=180) as r:
+                return r.status, json.loads(r.read().decode("utf-8"))
+        except urllib.error.HTTPError as e:
+            b = e.read()
+            try:
+                return e.code, json.loads(b.decode("utf-8"))
+            except Exception:
+                return e.code, {"ok": False, "error": "JSON ではない応答（認証のヘッダーが届いていない可能性）"}
+        except Exception as e:
+            last = e
+            time.sleep(3 * (i + 1))
+    return 0, {"ok": False, "error": f"通信できませんでした：{last}"}
+
+
+def fail(msg):
+    print("止まりました：" + msg, flush=True)
+    sys.exit(1)
+
+
+def today_and_day():
+    if not BASE:
+        fail("環境変数 SSG_BOT_BASE がありません")
+    st, me = call("GET", "whoami")
+    if not (st == 200 and me.get("ok")):
+        fail(f"dot として通りません（HTTP {st} {me.get('error', '')}）")
+    st, day = call("GET", f"day?date={me['today']}")
+    if not (st == 200 and day.get("ok")):
+        fail(f"今日の保存を読めません（HTTP {st} {day.get('error', '')}）")
+    return me["today"], day
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("day")
+    p = sub.add_parser("press")
+    p.add_argument("button")
+    p.add_argument("--text-file")
+    p.add_argument("--no-issues", action="store_true")
+    a = ap.parse_args()
+
+    today, day = today_and_day()
+    if a.cmd == "day":
+        print(json.dumps({k: day.get(k) for k in ("date", "rev", "updatedAt", "step", "flow")}, ensure_ascii=False, indent=2))
+        return
+    body = {"button": a.button, "baseRev": day.get("rev", 0), "requestId": "dot-" + uuid.uuid4().hex[:16]}
+    if a.text_file:
+        with open(a.text_file, encoding="utf-8") as f:
+            body["text"] = f.read()
+    if a.no_issues:
+        body["noIssues"] = True
+    st, r = call("POST", f"press?date={today}", body)
+    if not (st == 200 and r.get("ok")):
+        fail(f"「{a.button}」HTTP {st}：{r.get('error', '')}")
+    prompt = r.pop("prompt", None)
+    print(json.dumps(r, ensure_ascii=False, indent=2))
+    if prompt:
+        with open("prompt.txt", "w", encoding="utf-8") as f:
+            f.write(prompt)
+        print(f"\n===== プロンプト（{len(prompt)}字。prompt.txt にも保存。このまま使ってください）=====\n{prompt}\n===== ここまで =====")
+
+
+if __name__ == "__main__":
+    main()
