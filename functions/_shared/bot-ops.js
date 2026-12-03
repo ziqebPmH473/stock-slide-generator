@@ -121,6 +121,13 @@ const slashDate = (date) => date.replace(/-/g, "/");   // 画面の autoTodayStr
 function autostateOf(ls) { try { return JSON.parse(ls[PREFIX + "autostate"] || "null") || {}; } catch (e) { return {}; } }
 function videoOf(ls) { try { return JSON.parse(ls[PREFIX + "video"] || "null"); } catch (e) { return null; } }
 
+// 動画のタブの場面ごとの台本（読み上げの文）
+const SCENE_NAMES = { cover: "オープニング", index: "指数", contrib: "寄与度", sectors: "業種", rise: "値上がり率", fall: "値下がり率", trading: "売買代金", news: "ニュース", summary: "まとめ" };
+export function scenesOf(video) {
+  const n = (video && video.settings && video.settings.narration) || {};
+  return Object.keys(SCENE_NAMES).filter((k) => n[k]).map((k) => ({ scene: SCENE_NAMES[k], text: n[k].text }));
+}
+
 class Stop extends Error { constructor(status, msg, extra) { super(msg); this.status = status; this.extra = extra || {}; } }
 
 // データを取った時刻の確かめ（2026-12-03 すみぽん「基準日が当日であること、データ取得が 15:30 以降であること」）
@@ -243,7 +250,9 @@ export async function press(ctx, req) {
       const errs = (data.sources || []).filter((s) => !s.ok).map((s) => ({ key: s.key, label: s.label, reason: s.reason || s.error || "" }));
       const check = fetchCheck(ns, date, ctx.today);
       log({ ok: okN, err: errs.length, checkOk: check.ok });
-      out = { fetchedAt: data.fetchedAt, ok: okN, total: (data.sources || []).length, errors: errs, dataDay: dd, rankChars: rank.length, meigara: rows.length, check,
+      // 画面の取得結果の「📅 12/03 15:52」（各ページに出ていた日時）
+      const times = (data.sources || []).map((x) => ({ label: x.label, ok: !!x.ok, date: x.asOf ? x.asOf.date : null, time: x.asOf ? x.asOf.time : null }));
+      out = { times, fetchedAt: data.fetchedAt, ok: okN, total: (data.sources || []).length, errors: errs, dataDay: dd, rankChars: rank.length, meigara: rows.length, check,
         next: check.ok ? B.ANALYSIS : `（止める：${!check.after1530 ? `${core.AUTO_CLOSE_HM} より前の取得` : "基準日・データの日が今日ではない"}）` };
       break;
     }
@@ -385,7 +394,7 @@ export async function press(ctx, req) {
       flow.finished = { at: now, model: ai && ai.model };
       step = "v";
       log({ kind: "finish", model: ai && ai.model, aiError });
-      out = { video: { date: saved.data.date, scenes: Object.keys(saved.settings.narration || {}), noScript: vb.noScript, headline: saved.data.headline, summary: !!saved.data.summary },
+      out = { scenes: scenesOf(saved), video: { date: saved.data.date, noScript: vb.noScript, headline: saved.data.headline, summary: !!saved.data.summary },
         ai, aiError, next: `${B.NEWS_IMG} → ${B.READINGS}` };
       break;
     }
@@ -406,7 +415,7 @@ export async function press(ctx, req) {
       if (r.video) ls[PREFIX + "video"] = JSON.stringify(r.video);
       ls[PREFIX + "autoReadings"] = mergeReadings(ls[PREFIX + "autoReadings"], text);
       log({ kind: "readings", changes: r.changes });
-      out = { changes: r.changes, bad: r.bad, video: !!r.video };
+      out = { changes: r.changes, bad: r.bad, scenes: r.video ? scenesOf(r.video) : undefined };
       break;
     }
     default:

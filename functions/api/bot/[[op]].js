@@ -22,7 +22,7 @@ import { botAuth, botLog, botAllowed, botCount, json, BOT_OWNER } from "../../_s
 import { scoped } from "../../_shared/store.js";
 import { jstDate } from "../../_shared/acl.js";
 import { putManifest } from "../state.js";
-import { press as pressButton, flowSummary, Stop } from "../../_shared/bot-ops.js";
+import { press as pressButton, flowSummary, scenesOf, Stop } from "../../_shared/bot-ops.js";
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const REQ_RE = /^[A-Za-z0-9_-]{8,64}$/;
@@ -95,7 +95,10 @@ export async function onRequest(context) {
       if (!man) return done({ ok: true, date, exists: false, rev: 0 });
       const fields = {};
       for (const [k, v] of Object.entries(ls)) if (k.startsWith(PREFIX) && typeof v === "string") fields[k.slice(PREFIX.length)] = v.length;
-      return done({ ok: true, date, exists: true, rev: man.rev, updatedAt: man.updatedAt, baseDate: man.baseDate, step: man.step, amount: man.amount, fields, flow: flowSummary(ls) });
+      let video = null; try { video = JSON.parse(ls[PREFIX + "video"] || "null"); } catch (e) {}
+      let ast = {}; try { ast = JSON.parse(ls[PREFIX + "autostate"] || "{}") || {}; } catch (e) {}
+      const times = (ast.sources || []).map((x) => ({ label: x.label, ok: !!x.ok, date: x.asOf ? x.asOf.date : null, time: x.asOf ? x.asOf.time : null }));
+      return done({ ok: true, date, exists: true, times, fetchedAt: ast.fetchedAt || null, scenes: scenesOf(video), rev: man.rev, updatedAt: man.updatedAt, baseDate: man.baseDate, step: man.step, amount: man.amount, fields, flow: flowSummary(ls) });
     }
 
     if (op === "field" && request.method === "GET") {

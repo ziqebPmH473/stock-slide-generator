@@ -16,6 +16,7 @@
 `python3 tools/bot/ssg.py press "① データ取得"`
 - 「休場日です」→ 何もせず、報告もしないで終える。
 - 出力の `check.ok` が true であることを確かめる（基準日が今日・データを取ったのが今日の 15:30 以降・取れたデータの日が今日）。false なら止めて報告する。
+- 各ページに出ていたデータの日時は出力の `times`（あとからは `python3 tools/bot/ssg.py times`）。
 
 ### 2. 原案 → FC（指摘ゼロまで）
 1. `press "📋 ChatGPT分析プロンプト"` → プロンプトを実行 → 結果を result.txt に保存
@@ -41,13 +42,13 @@
 `press "📋 ニュース画像"` → そのプロンプトだけで、場所・もの・場面の写真またはイラスト（グラフではない）を作り、すぐチャットに添付する。
 
 ### 7. 台本の確認
-1. `python3 tools/bot/ssg.py script` で台本の全文を読む（数字は FC 済みの内容と合っているかも見る）。
+1. `python3 tools/bot/ssg.py scenes` で動画のタブの場面ごとの台本を読む（数字は FC 済みの内容と合っているかも見る）。音声①②の全文は `python3 tools/bot/ssg.py script`。
 2. 読み上げで読み間違えそうな銘柄名（英字など）を、カタカナにする表を作る。1行に1つ「元 → 読み」。前後を空けたいときは「」で囲む。
    ```
    Sansan → サンサン
    SUMCO → 「 サムコ 」
    ```
-3. その表を readings.txt にして `press "🔤 読み替え（台本）" --text-file readings.txt`。出力の `changes`（何を何か所）を控える。
+3. その表を readings.txt にして `press "🔤 読み替え（台本）" --text-file readings.txt`。出力の `changes`（何を何か所）を控え、`scenes` で直ったことを確かめる。
 
 ## 報告
 

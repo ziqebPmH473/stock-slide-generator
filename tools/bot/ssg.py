@@ -10,6 +10,8 @@ dot（ChatGPT）がツールのボタンを押すための道具（2026-12-03）
   python3 tools/bot/ssg.py press "📋 作成" --group script          … ①台本（--group rest で ②サムネ/X・③スライド文章）
   python3 tools/bot/ssg.py press "✅ CK" --group script            … CK・FCCK・修正・記録も、①台本・②③ では --group を付ける
   python3 tools/bot/ssg.py script                                  … いまの台本の全文を表示し、script.txt に保存
+  python3 tools/bot/ssg.py scenes                                  … 動画のタブの場面ごとの台本（ChatGPT完了のあと）を表示し、scenes.txt に保存
+  python3 tools/bot/ssg.py times                                   … 取得したデータの各ページの日時（画面の「📅 12/03 15:52」）
   python3 tools/bot/ssg.py show autoSnsX                           … 欄の中身を表示（autoSlideText・autoSnsThumb など）
 
 ・接続先は環境変数 SSG_BOT_BASE、合言葉は SSG_CF_CLIENT_ID / SSG_CF_CLIENT_SECRET（値は表示しない）。
@@ -77,6 +79,8 @@ def main():
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("day")
     sub.add_parser("script")
+    sub.add_parser("scenes")
+    sub.add_parser("times")
     sh = sub.add_parser("show")
     sh.add_argument("name")
     p = sub.add_parser("press")
@@ -89,6 +93,20 @@ def main():
     today, day = today_and_day()
     if a.cmd == "day":
         print(json.dumps({k: day.get(k) for k in ("date", "rev", "updatedAt", "step", "flow")}, ensure_ascii=False, indent=2))
+        return
+    if a.cmd == "scenes":
+        sc = day.get("scenes") or []
+        if not sc:
+            fail("動画のタブの台本がまだありません（先に「② ChatGPT完了（次へ）」）")
+        text = "\n".join(f"[{x['scene']}]\n{x['text']}" for x in sc)
+        with open("scenes.txt", "w", encoding="utf-8") as f:
+            f.write(text)
+        print(text)
+        return
+    if a.cmd == "times":
+        for x in day.get("times") or []:
+            print(f"{x['label']}：{x['date'] or '日付なし'} {x['time'] or ''}" if x["ok"] else f"{x['label']}：取得できず")
+        print(f"（取得した時刻：{day.get('fetchedAt')}）")
         return
     if a.cmd in ("script", "show"):
         names = ["autoScriptOut", "autoScriptOut2"] if a.cmd == "script" else [a.name]
