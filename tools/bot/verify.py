@@ -23,11 +23,44 @@ import uuid
 BASE = os.environ.get("SSG_BOT_BASE", "").rstrip("/")
 AUTH = {"CF-Access-Client-Id": os.environ.get("SSG_CF_CLIENT_ID", ""), "CF-Access-Client-Secret": os.environ.get("SSG_CF_CLIENT_SECRET", "")}
 FIELD = "autoFcReport"
+UA = "ssg-dot-verify/1.0"   # Python の既定の名前（Python-urllib）は Cloudflare に断られることがあるため
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *a, **k):
+        return None
+
+
+def diagnose():
+    """dot として通らなかったときの手がかり（秘密は出さない）：合言葉なし／ありで、どこから何が返るか"""
+    print("\n--- 手がかり（秘密の値は表示しません）", flush=True)
+    opener = urllib.request.build_opener(NoRedirect)
+    for label, use_auth in (("合言葉なし", False), ("合言葉あり", True)):
+        req = urllib.request.Request(BASE + "/api/bot/whoami", headers={"User-Agent": UA})
+        if use_auth:
+            for k, v in AUTH.items():
+                req.add_header(k, v)
+        try:
+            r = opener.open(req, timeout=60)
+            code, h, b = r.status, r.headers, r.read()
+        except urllib.error.HTTPError as e:
+            code, h, b = e.code, e.headers, e.read()
+        except Exception as e:
+            print(f"{label}：通信できませんでした（{e}）", flush=True)
+            continue
+        loc = (h.get("Location") or "")
+        loc_host = loc.split("/")[2] if loc.startswith("http") else loc[:40]
+        text = " ".join(b.decode("utf-8", "replace").replace("<", " <").split())
+        import re
+        text = re.sub(r"<[^>]+>", " ", text)
+        text = " ".join(text.split())[:200]
+        print(f"{label}：HTTP {code}／server={h.get('Server', '')}／cf-ray={'あり' if h.get('CF-Ray') else 'なし'}"
+              f"／転送先のホスト={loc_host or 'なし'}／本文の先頭={text}", flush=True)
 
 
 def call(method, path, body=None, raw=False):
     data = json.dumps(body).encode("utf-8") if body is not None else None
-    req = urllib.request.Request(BASE + "/api/bot/" + path, data=data, method=method)
+    req = urllib.request.Request(BASE + "/api/bot/" + path, data=data, method=method, headers={"User-Agent": UA})
     if data is not None:
         req.add_header("Content-Type", "application/json")
     for k, v in AUTH.items():
@@ -70,7 +103,12 @@ def main():
     st, d = call("GET", "whoami")
     if st == 200 and not isinstance(d, dict):
         d = {"ok": False}
-    step("dot として通るか", st == 200 and d.get("ok"), f"HTTP {st} {d.get('error', '') or d.get('owner', '')}")
+    if not (st == 200 and d.get("ok")):
+        print(f"NG  dot として通るか：HTTP {st} {d.get('error', '')}", flush=True)
+        diagnose()
+        print("\n不合格（dot として通るか で止まりました）")
+        sys.exit(1)
+    step("dot として通るか", True, d.get("owner", ""))
     today = d["today"]
     st, day = call("GET", f"day?date={today}")
     step("今日の dot の保存を読む", st == 200 and day.get("ok"), f"版 {day.get('rev')}")
