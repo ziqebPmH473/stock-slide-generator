@@ -43,7 +43,7 @@ export const GROUPS = { fc: "② ファクトチェック", script: "①台本",
 const PASTE_OF = { fc: B.PASTE_FC, script: B.PASTE_SCRIPT, rest: B.PASTE_REST };
 const GROUP_OF_PASTE = { [B.PASTE_FC]: "fc", [B.PASTE_SCRIPT]: "script", [B.PASTE_REST]: "rest" };
 // ⚙設定の欄（画面では日をまたいで残る）。dot の新しい日は、前の日の dot の保存から引き継ぐ
-const SETTING_IDS = ["autoFixedHashtags", "autoReadings", "autoModelOverride", "autoTtsVoice", "autoTtsModel", "autoTtsClarity", "autoTtsGap", "autoTtsFormat"];
+const SETTING_IDS = ["autoFixedHashtags", "autoReadings", "vThumbFrom2", "autoModelOverride", "autoTtsVoice", "autoTtsModel", "autoTtsClarity", "autoTtsGap", "autoTtsFormat"];
 
 async function hex(s) {
   const h = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s));
