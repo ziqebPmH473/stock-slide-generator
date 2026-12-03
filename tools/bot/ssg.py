@@ -9,6 +9,7 @@ dot（ChatGPT）がツールのボタンを押すための道具（2026-12-03）
   python3 tools/bot/ssg.py press "📝 記録（FCCKの結果）" --text-file fcck.txt [--no-issues]
   python3 tools/bot/ssg.py press "📋 作成" --group script          … ①台本（--group rest で ②サムネ/X・③スライド文章）
   python3 tools/bot/ssg.py press "✅ CK" --group script            … CK・FCCK・修正・記録も、①台本・②③ では --group を付ける
+  python3 tools/bot/ssg.py press "🖼 ニュース画像を添付" --image news.png   … 作った画像を dot の保存のニュース画像に入れる（PNG・JPEG・WebP、10MB まで）
   python3 tools/bot/ssg.py script                                  … いまの台本の全文を表示し、script.txt に保存
   python3 tools/bot/ssg.py scenes                                  … 動画のタブの場面ごとの台本（ChatGPT完了のあと）を表示し、scenes.txt に保存
   python3 tools/bot/ssg.py times                                   … 取得したデータの各ページの日時（画面の「📅 12/03 15:52」）
@@ -19,6 +20,7 @@ dot（ChatGPT）がツールのボタンを押すための道具（2026-12-03）
 ・止められたとき（順番違い・休場日・権限・版の食い違い）は理由を出して終了コード 1。
 """
 import argparse
+import base64
 import json
 import os
 import sys
@@ -88,6 +90,7 @@ def main():
     p.add_argument("--text-file")
     p.add_argument("--no-issues", action="store_true")
     p.add_argument("--group", choices=["fc", "script", "rest"])
+    p.add_argument("--image")
     a = ap.parse_args()
 
     today, day = today_and_day()
@@ -130,6 +133,10 @@ def main():
             body["text"] = f.read()
     if a.no_issues:
         body["noIssues"] = True
+    if a.image:
+        with open(a.image, "rb") as f:
+            body["image"] = base64.b64encode(f.read()).decode("ascii")
+        body["imageName"] = os.path.basename(a.image)
     st, r = call("POST", f"press?date={today}", body)
     if not (st == 200 and r.get("ok")):
         fail(f"「{a.button}」HTTP {st}：{r.get('error', '')}")

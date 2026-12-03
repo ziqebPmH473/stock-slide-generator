@@ -35,6 +35,7 @@ export const BUTTONS = {
   NEWS_IMG: "📋 ニュース画像",
   READINGS: "🔤 読み替え（台本）",
   SCREEN_AI: "一言・まとめを AI で作る",
+  NEWS_IMG_PUT: "🖼 ニュース画像を添付",
 };
 const B = BUTTONS;
 // 往復の組：fc＝② ファクトチェック、script＝①台本、rest＝②サムネ/X・③スライド文章（画面の「ChatGPTで手動」）
@@ -188,6 +189,23 @@ async function callAnalyze(ctx, body) {
   return res.json();
 }
 
+// dot が送る画像（data URL か base64）。PNG・JPEG・WebP だけ、10MB まで
+const MAX_IMAGE = 10 * 1024 * 1024;
+function parseImage(v) {
+  const s = String(v || "").trim();
+  if (!s) throw new Stop(400, "image（画像の base64 か data URL）を付けてください");
+  const m = s.match(/^data:([^;,]+);base64,(.*)$/s);
+  const b64 = (m ? m[2] : s).replace(/\s+/g, "");
+  if (!/^[A-Za-z0-9+/]+=*$/.test(b64)) throw new Stop(400, "image が base64 になっていません");
+  let bin;
+  try { bin = atob(b64); } catch (e) { throw new Stop(400, "image を読めませんでした（base64）"); }
+  if (bin.length > MAX_IMAGE) throw new Stop(413, `画像が大きすぎます（${Math.round(bin.length / 1048576)}MB。10MB まで）`);
+  const head = bin.slice(0, 12);
+  const type = head.startsWith("\x89PNG") ? "image/png" : head.startsWith("\xff\xd8\xff") ? "image/jpeg" : (head.startsWith("RIFF") && head.slice(8, 12) === "WEBP") ? "image/webp" : "";
+  if (!type) throw new Stop(400, "画像は PNG・JPEG・WebP にしてください");
+  return { type, ext: type.split("/")[1].replace("jpeg", "jpg"), bytes: bin.length, url: `data:${type};base64,${b64}` };
+}
+
 // ボタンを1つ押す。戻り値 { body, status }（body.ok が true なら保存まで済んでいる）
 // ctx = { env, origin, bucket, date, today, nowMs }、req = { button, group, text, noIssues, baseRev }
 export async function press(ctx, req) {
@@ -211,7 +229,7 @@ export async function press(ctx, req) {
   let out = {}, mark = "", step = "";
   const g0 = String(req.group || "");
   // 押したボタンの組。CK・FCCK・修正・記録は group（fc／script／rest）で分ける。無ければ ②（fc）
-  const NO_GROUP = [B.FETCH, B.FINISH, B.NEWS_IMG, B.READINGS, B.SCREEN_AI];
+  const NO_GROUP = [B.FETCH, B.FINISH, B.NEWS_IMG, B.READINGS, B.SCREEN_AI, B.NEWS_IMG_PUT];
   const group = GROUP_OF_PASTE[req.button] || (req.button === B.ANALYSIS ? "fc" : (g0 || "fc"));
   if (!GROUPS[group]) throw new Stop(400, `group は ${Object.keys(GROUPS).join("・")} のどれかです`);
   const log = (o) => flow.log.push(Object.assign({ at: now, button: req.button }, NO_GROUP.includes(req.button) ? {} : { group }, o));
@@ -405,13 +423,13 @@ export async function press(ctx, req) {
       step = "v";
       log({ kind: "finish", model: ai && ai.model, aiError });
       out = { scenes: scenesOf(saved), video: { date: saved.data.date, noScript: vb.noScript, headline: saved.data.headline, summary: !!saved.data.summary },
-        ai, aiError, next: aiError ? `${B.SCREEN_AI}（一言・まとめだけやり直す）→ ${B.NEWS_IMG} → ${B.READINGS}` : `${B.NEWS_IMG} → ${B.READINGS}` };
+        ai, aiError, next: aiError ? `${B.SCREEN_AI}（一言・まとめだけやり直す）→ ${B.NEWS_IMG} → ${B.NEWS_IMG_PUT} → ${B.READINGS}` : `${B.NEWS_IMG} → ${B.NEWS_IMG_PUT} → ${B.READINGS}` };
       break;
     }
     case B.NEWS_IMG: {
       // 画像は dot が自分で作る（ツールには書き戻さない）。プロンプトだけ返す
       const news = val("autoFcReport");
-      out = { prompt: core.ssgNewsImagePrompt(ls[PREFIX + "autoFcReport"] || ""), warning: news ? undefined : "② のレポート欄が空です（材料なしのプロンプトになります）" };
+      out = { prompt: core.ssgNewsImagePrompt(ls[PREFIX + "autoFcReport"] || ""), next: B.NEWS_IMG_PUT, warning: news ? undefined : "② のレポート欄が空です（材料なしのプロンプトになります）" };
       log({ kind: "prompt" });
       break;
     }
@@ -425,6 +443,24 @@ export async function press(ctx, req) {
       step = "v";
       log({ kind: "screenAi", model: ai && ai.model, aiError });
       out = { ai, aiError, scenes: ai ? scenesOf(saved) : undefined, video: { headline: saved.data.headline, summary: !!saved.data.summary } };
+      break;
+    }
+    case B.NEWS_IMG_PUT: {
+      // dot が作ったニュース画像を、dot の保存のニュース画像の欄に入れる（画面の「ニュース画像」の「ファイルを選択」と同じ。2026-12-03 すみぽん）
+      // 保存の形は画面と同じ（ssg-images の "news" に { url:data URL, name, date }）。人が「読み込む」と画面のニュース画像に入る
+      notAwaiting();
+      if (!man) throw new Stop(409, "まだこの日の作業がありません（先に「① データ取得」）");
+      const img = parseImage(req.image);
+      const name = String(req.imageName || "news_image." + img.ext).replace(/[\\/\u0000-\u001f]/g, "").slice(0, 80) || "news_image." + img.ext;
+      const value = { url: img.url, name, date };
+      // 中身の名前は画面と同じ作り（"ssg-images\n"+キー+"\n"+中身の目印。目印に date は入れない）
+      const part = await hex("ssg-images\n" + JSON.stringify("news") + "\n" + JSON.stringify({ name, url: img.url }));
+      await bucket.put(`p/${date}/${part}`, JSON.stringify(value), { httpMetadata: { contentType: "application/json" } });
+      const idb = Object.assign(Object.fromEntries(DBS.map((n) => [n, []])), man.idb || {});
+      idb["ssg-images"] = (idb["ssg-images"] || []).filter((r) => r && r.key !== "news").concat([{ key: "news", part }]);
+      man.idb = idb;
+      log({ kind: "image", type: img.type, bytes: img.bytes, name });
+      out = { image: { type: img.type, bytes: img.bytes, name }, next: B.READINGS };
       break;
     }
     case B.READINGS: {

@@ -163,7 +163,7 @@ export async function onRequest(context) {
       if (!Number.isInteger(b.baseRev) || b.baseRev < 0) return done({ ok: false, error: "baseRev（直前に見た版）を付けてください" }, 400);
       if (!REQ_RE.test(reqId)) return done({ ok: false, error: "requestId（英数字・-_ の 8〜64 字）を付けてください" }, 400);
       // 同じ印のやり直しは押し直さず、前の結果（プロンプトも）を返す（二重の生成・書き込みを防ぐ）
-      const sig = await hex(JSON.stringify([b.button, b.group || "", b.text || "", b.noIssues === true, b.baseRev]));
+      const sig = await hex(JSON.stringify([b.button, b.group || "", b.text || "", b.noIssues === true, b.baseRev].concat(b.image ? [await hex(String(b.image)), b.imageName || ""] : [])));
       const reqKey = `bot/req/${date}/${reqId}.json`;
       const prev = await env.STATE.get(reqKey);
       if (prev) {
@@ -174,7 +174,7 @@ export async function onRequest(context) {
       let r;
       try {
         const dev = env.BOT_DEV_LOCAL === "1" && auth.client === "local-dev";
-        r = await pressButton({ env, origin: url.origin, bucket, date, today: dev ? date : today }, { button: b.button, group: b.group, text: b.text, noIssues: b.noIssues, baseRev: b.baseRev });
+        r = await pressButton({ env, origin: url.origin, bucket, date, today: dev ? date : today }, { button: b.button, group: b.group, text: b.text, noIssues: b.noIssues, baseRev: b.baseRev, image: b.image, imageName: b.imageName });
       } catch (e) {
         if (e instanceof Stop) return done(Object.assign({ ok: false, error: e.message }, e.extra), e.status);
         throw e;
