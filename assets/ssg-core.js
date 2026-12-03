@@ -575,14 +575,17 @@ function ssgVidDataFromSlide(text, hist, tradeDate){
   const news=(S['ニュース']||[]).map(vidCells).filter(c=>c[0]).map(c=>({ title:c[0], body:c.slice(1).join('｜') }));
   return { date, headline:'', charts, others, contrib, sectors, rise:stocks('上昇率'), fall:stocks('下落率'), trading:stocks('売買代金'), news, news_image:null, summary:null, thumbnail:null };
 }
+function ssgStripHd(t){ return String(t||'').replace(/ホールディングス/g,'').replace(/(?<=[^\sA-Za-z0-9Ａ-Ｚａ-ｚ０-９・ぁ-ゖ])(?:HD|ＨＤ)(?![A-Za-z0-9Ａ-Ｚａ-ｚ０-９])/g,''); }
 // 台本（③、[区切り名] つき）→ 場面ごとの読み上げ。raw＝区切りの行を残した台本の全文
 function ssgVidNarration(raw){
   const sec=autoScriptSections(raw);
   const j=(...ks)=>ks.map(k=>sec[k]||'').filter(Boolean).join('\n');
   const map={ cover:j('オープニング'), index:j('指数'), contrib:j('寄与度'), sectors:j('業種'), rise:j('値上がり率'), fall:j('値下がり率'), trading:j('売買代金'), news:j('ニュース'), summary:j('まとめ') };
   // 読み上げでは「ホールディングス」を言わない（「キオクシア」で通じる。画面の銘柄名は「キオクシアHD」のまま）
+  // 台本に略した「HD」「ＨＤ」が来たときも外す（2026-12-03 すみぽん「台本に HD が残っていた」）。
+  // 社名のすぐ後ろ（前が英数字・空白でない）で、後ろに英数字が続かないものだけ（HDD・Full HD などは残す）
   // src は元の台本の区切りの文。「動画のデータを作る」を押し直したとき、src が同じなら前の文と音声を引き継ぐ
-  const out={}; for(const [k,v] of Object.entries(map)) if(v) out[k]={ text:v.replace(/ホールディングス/g,''), seconds:null, src:v };
+  const out={}; for(const [k,v] of Object.entries(map)) if(v) out[k]={ text:ssgStripHd(v), seconds:null, src:v };
   return out;
 }
 // 🎬 動画のデータを作る（画面の vidBuild の、株探から推移を取ったあとの部分）
@@ -607,6 +610,9 @@ function ssgVidBuild(a){
   for(const [id,v] of Object.entries(narration)){
     const p0=prevNar[id]; if(!p0) continue;
     const same = p0.src!=null ? String(p0.src).trim()===String(v.src).trim() : [v.src, v.text].some(t=>String(p0.text||'').trim()===String(t||'').trim());
+    // 前の文が「HD を外す前の自動の文」のまま（手で直していない）なら、HD を外した文にする（2026-12-03）。文が変わるので音声の長さは引き継がない
+    const oldAuto = String(v.src||'').replace(/ホールディングス/g,'').trim();
+    if(same && String(p0.text||'').trim()===oldAuto && oldAuto!==String(v.text||'').trim()) continue;
     if(same) narration[id]={ text:p0.text, seconds:p0.seconds??null, src:v.src };
   }
   const settings=Object.assign({}, prev.settings||{}, { narration });
@@ -684,7 +690,7 @@ const api = { AP_HOLIDAYS, AP_COMMON, AP_COPY_TEXTS, AP_CODEBLOCK_NOTE, AP_CODEB
   VID_SCREEN_PROMPT, VID_HIST_MONTHS,
   ssgContribToText, ssgBuildResources, ssgScriptPrompt, ssgSlidePrompt, ssgSnsPrompt, ssgManualRestPrompt, ssgManualBase, ssgManualCkPrompt,
   ssgManualRestReport, ssgScriptFromAnswer, ssgScriptJoin, ssgShortHoldings, ssgAppendFixedHashtags, ssgSnsFromAnswer, ssgNewsImagePrompt,
-  ssgModelChain, ssgVidDataFromSlide, ssgVidNarration, ssgVidBuild, ssgParseScreenText, ssgParseReadings, ssgApplyReadings, ssgReadingsApplyAll };
+  ssgModelChain, ssgVidDataFromSlide, ssgVidNarration, ssgStripHd, ssgVidBuild, ssgParseScreenText, ssgParseReadings, ssgApplyReadings, ssgReadingsApplyAll };
 if (typeof module === 'object' && module && module.exports) module.exports = api;
 else Object.assign(root, api);
 })(typeof globalThis !== 'undefined' ? globalThis : this);
