@@ -340,6 +340,10 @@ body.mode-full #vThumbBtn { display:none; }
 #tabAuto .card { padding:9px 11px; margin-bottom:9px; }
 #tabAuto .card h2 { margin-bottom:5px; font-size:12px; }
 #tabAuto .card > p { font-size:11px; margin-bottom:6px; line-height:1.5; }
+#tabAuto .set-sec { border-top:1px solid var(--border); margin-top:10px; padding-top:8px; font-size:12px; }
+#tabAuto .set-h { font-size:12px; color:var(--text); }
+#tabAuto .set-note { font-size:12px; color:var(--muted); margin:4px 0 0; line-height:1.5; }
+#tabAuto .set-st { font-size:12px; color:var(--muted); }
 #tabAuto .btn { width:auto; display:inline-block; padding:7px 16px; font-size:13px; margin-bottom:0; }
 #tabAuto textarea { min-height:72px !important; margin-top:4px; }
 #tabAuto label { font-size:11px; }
@@ -637,8 +641,9 @@ Appier G|4180|818|+96|+13.30%
   </div>
   <div class="card">
     <h2>⚙ 設定</h2>
-    <div class="auto-row">
-      <strong style="font-size:12px;color:var(--text);">テキストモデル</strong>
+    <!-- 設定タブ：見出し・文字は 12px にそろえ、説明は1行だけ（2026-12-03 すみぽん「説明が多い・文字の大きさがばらばら」） -->
+    <div class="set-sec" style="border-top:none;padding-top:0;margin-top:0;">
+      <div class="auto-row"><strong class="set-h">テキストモデル</strong>
       <select id="autoModelOverride" style="background:var(--bg);border:1px solid var(--border);color:var(--text);padding:4px 6px;border-radius:5px;font-size:12px;">
         <option value="" selected>自動（生成系は上位／抽出等は3.5Lite・上限で自動降格）</option>
         <option value="gemini-3.8-flash">Gemini 3.8 Flash（20回/日）</option>
@@ -654,55 +659,57 @@ Appier G|4180|818|+96|+13.30%
         <option value="claude-sonnet-5-5">Claude Sonnet 5.5</option>
         <option value="claude-opus-5-5">Claude Opus 5.5</option>
       </select>
-    </div>
+      </div>
     <div class="ai-claude-err" style="display:none;margin:4px 0 6px;padding:6px 8px;border:1px solid #c98a00;border-radius:5px;background:rgba(201,138,0,.12);font-size:12px;line-height:1.6;color:var(--text);"></div>
-    <p>モデルを固定するとそのモデルで実行（テスト用）。「自動」で各工程の推奨モデル＋上限時の自動降格になります。</p>
-    <div class="auto-row" style="margin-top:6px;flex-wrap:wrap;">
-      <strong style="font-size:12px;color:var(--text);">固定ハッシュタグ</strong>
-      <input id="autoFixedHashtags" type="text" placeholder="例：#株式投資 #日本株" style="flex:1;min-width:180px;background:var(--bg);border:1px solid var(--border);color:var(--text);padding:4px 6px;border-radius:5px;font-size:12px;">
+      <p class="set-note">ふだんは「自動」。固定するのはテストのときだけです。</p>
     </div>
-    <p>X投稿文の末尾に、生成されたハッシュタグに続けて自動で付加します（スペース区切り／改行区切りどちらも可）。空欄なら付加しません。</p>
-    <p>音声は③音声生成の台本欄の各ボックス（音声①／音声②…）ごとに1本ずつ生成し、連結します。空欄（空白のみ含む）のボックスは対象外。1本にしたい場合は1つのボックスにだけ入力してください。連結時の間は⑤出力の「間（無音）」で調整できます。</p>
-    <div style="border-top:1px solid var(--border);margin-top:8px;padding-top:8px;">
-      <div class="auto-row"><strong style="font-size:12px;color:var(--text);">BGM（動画）</strong>
+    <div class="set-sec">
+      <div class="auto-row"><strong class="set-h">固定ハッシュタグ</strong>
+        <input id="autoFixedHashtags" type="text" placeholder="例：#株式投資 #日本株" style="flex:1;min-width:180px;background:var(--bg);border:1px solid var(--border);color:var(--text);padding:4px 6px;border-radius:5px;font-size:12px;">
+      </div>
+      <p class="set-note">X投稿文の最後に付けます。空欄なら付けません。</p>
+    </div>
+    <div class="set-sec">
+      <div class="auto-row"><strong class="set-h">BGM（動画）</strong>
         <label class="btn-sm" style="cursor:pointer;">＋ 追加<input type="file" accept="audio/*" style="display:none" onchange="ssgBgmAdd(this.files[0]);this.value=''"></label>
-        <span id="ssgBgmStatus" style="font-size:11px;color:var(--muted);"></span></div>
+        <span id="ssgBgmStatus" class="set-st"></span></div>
       <div id="ssgBgmList" style="margin-top:4px;"></div>
-      <p style="margin-bottom:0;">選んだ曲を ③動画の全体に小さく流します（音量の初期値は 3%、③動画の「BGM」で変えられます）。曲は何本でも登録でき、使うものを1つ選びます。曲を変えたら ③動画の「ツールの BGM を使う」を押してください。</p>
+      <p class="set-note">選んだ曲を動画に小さく流します。変えたら ③動画の「ツールの BGM を使う」を押してください。</p>
     </div>
-    <div style="border-top:1px solid var(--border);margin-top:8px;padding-top:8px;">
-      <div class="auto-row"><strong style="font-size:12px;color:var(--text);">作業の保存・再開</strong>
+    <div class="set-sec">
+      <div class="auto-row"><strong class="set-h">作業の保存・再開</strong>
         <button class="btn-sm" onclick="ssgStateExport(this)">💾 出力</button>
         <label class="btn-sm" style="cursor:pointer;">📥 取込<input type="file" accept=".json,application/json" style="display:none" onchange="ssgStateImport(this.files[0]);this.value=''"></label>
-        <span id="ssgStateStatus" style="font-size:11px;color:var(--muted);"></span></div>
-      <p style="margin-bottom:0;">いまの作業をまるごと1つのファイル（JSON）に出力し、取込で全く同じ状態から再開できます。入っているもの：各欄の文章、取得データ、画像、③の読み上げ、動画のデータ・場面ごとの音声・BGM、設定、基準日、開いている工程。取込はいまの内容を消して置き換え、ページを読み込み直します（翌日に開くと日付が変わって自動リセットされるので、その日のうちに取り込むか、取り込んでから続けてください）。</p>
+        <span id="ssgStateStatus" class="set-st"></span></div>
+      <p class="set-note">いまの作業をまるごと1つのファイルに出し、取込で同じ状態に戻します（取込はいまの内容と入れ替わります）。</p>
     </div>
-    <div style="border-top:1px solid var(--border);margin-top:8px;padding-top:8px;">
-      <div class="auto-row"><strong style="font-size:12px;color:var(--text);">サーバー保存（別の端末で続きから）</strong>
+    <div class="set-sec">
+      <div class="auto-row"><strong class="set-h">サーバー保存（別の端末で続きから）</strong>
         <button class="btn-mini" onclick="ssgSyncRefreshList()">↻</button>
-        <span id="ssgSyncStatus" style="font-size:12px;color:var(--muted);"></span></div>
+        <span id="ssgSyncStatus" class="set-st"></span></div>
       <div id="ssgSyncList" style="margin-top:4px;font-size:12px;"></div>
       <div id="ssgSyncOthers" style="font-size:12px;"></div>
-      <p style="margin:8px 0 0;font-size:12px;color:var(--muted);">営業日ごとに保存（自分の分は直近10日）。開いたときに自動では読み込みません。ほかのアカウントの保存は「読み込む」で自分の保存先に写します。</p>
+      <p class="set-note" style="margin-top:8px;">営業日ごとに保存（自分の分は直近10日）。開いたときに自動では読み込みません。ほかのアカウントの保存は「読み込む」で自分の保存先に写します。</p>
     </div>
     <!-- 管理画面への入口は管理者にだけ出す（/api/admin?me=1 で確かめてから表示。2026-11-14） -->
-    <div class="admin-only" style="display:none;border-top:1px solid var(--border);margin-top:8px;padding-top:8px;">
-      <div class="auto-row"><strong style="font-size:12px;color:var(--text);">アカウント管理</strong>
+    <div class="admin-only set-sec" style="display:none;">
+      <div class="auto-row"><strong class="set-h">アカウント管理</strong>
         <a class="btn-sm" href="/admin" target="_blank" rel="noopener" style="text-decoration:none;">👤 管理画面を開く</a></div>
-      <p style="margin-bottom:0;">アカウントごとに、使える機能・1日の回数・時間帯を決め、今日の回数と操作の記録を見ます（この欄は管理者にだけ出ます）。</p>
+      <p class="set-note">使える機能・回数・時間帯と、操作の記録（管理者にだけ出ます）。</p>
     </div>
-    <div class="auto-row" style="margin-top:8px;">
-      <button class="btn-sm" id="autoTestBtn" data-btn="AI接続テスト" onclick="autoTestGemini()">🔌 AI接続テスト</button>
-      <span id="autoTestStatus" style="font-size:11px;color:var(--muted);"></span>
-    </div>
-    <pre id="autoTestResult" style="font-size:12px;color:#cbd5e1;background:var(--bg);border:1px solid var(--border);border-radius:5px;padding:8px;white-space:pre-wrap;display:none;margin-top:4px;"></pre>
-    <div style="border-top:1px solid var(--border);margin-top:8px;padding-top:8px;">
-      <div class="auto-row">
-        <strong style="font-size:11px;color:var(--text);">銘柄一覧（東証data_j）</strong>
-        <label class="btn-sm" style="cursor:pointer;">📁 Excel/CSV取込<input type="file" accept=".xls,.xlsx,.csv" style="display:none" onchange="autoImportMeigaraCsv(this)"></label>
-        <span style="font-size:10px;color:var(--muted);">現在：<span id="autoDictInfo2">-</span></span>
+    <div class="set-sec">
+      <div class="auto-row"><strong class="set-h">AI の接続</strong>
+        <button class="btn-sm" id="autoTestBtn" data-btn="AI接続テスト" onclick="autoTestGemini()">🔌 AI接続テスト</button>
+        <span id="autoTestStatus" class="set-st"></span>
       </div>
-      <p style="margin-bottom:0;">JPXの最新data_j（Excel .xls/.xlsx またはCSV）を取り込むと辞書を更新（サーバーに保存。どのブラウザ・アカウントでも同じ一覧を使います）。</p>
+    <pre id="autoTestResult" style="font-size:12px;color:#cbd5e1;background:var(--bg);border:1px solid var(--border);border-radius:5px;padding:8px;white-space:pre-wrap;display:none;margin-top:4px;"></pre>
+    </div>
+    <div class="set-sec">
+      <div class="auto-row"><strong class="set-h">銘柄一覧（東証 data_j）</strong>
+        <label class="btn-sm" style="cursor:pointer;">📁 Excel/CSV取込<input type="file" accept=".xls,.xlsx,.csv" style="display:none" onchange="autoImportMeigaraCsv(this)"></label>
+        <span class="set-st">現在：<span id="autoDictInfo2">-</span></span>
+      </div>
+      <p class="set-note">JPX の最新 data_j を取り込むと、銘柄名の辞書を更新します（全員共通）。</p>
     </div>
   </div>
 
