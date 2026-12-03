@@ -3,6 +3,7 @@
 // 画面のボタンと同じ名前・同じ処理（assets/ssg-core.js）で、dot の保存（chatgpt-dot）のその日の作業を進める。
 // ・プロンプトのボタンは、いまの保存の中身から組み立てた全文を返す（画面のコピーと同じ文）。
 // ・貼付のボタンは、その欄に書いて保存する。
+// ・組（group）：fc＝② ファクトチェック、script＝①台本、rest＝②サムネ/X・③スライド文章。①台本は ② の FC が指摘ゼロで終わってから、②③ は ①台本のあと、ChatGPT完了は3つとも終わってから。
 // ・順番：プロンプトを出したら、その結果を書き戻すまで次のプロンプトは出さない（ssg_botFlow の awaiting）。
 //   CK・FCCK の結果は画面に欄が無いので「📝 記録（CKの結果）」「📝 記録（FCCKの結果）」で残す（ssg_botFlow の log）。
 // ・保存は画面と同じ形（ssg_<欄の id>）。人は画面の「読み込む」でそのまま続きから使える。
@@ -10,6 +11,8 @@
 import core from "../../assets/ssg-core.js";
 import { onRequest as fetchSourcesApi } from "../api/fetch-sources.js";
 import { putManifest } from "../api/state.js";
+import { onRequestPost as analyzeApi } from "../api/analyze.js";
+import { onRequestGet as indexHistoryApi } from "../api/index-history.js";
 
 const PREFIX = "ssg_";
 const DBS = ["ssg-images", "kessan-viz-audio", "ssg-bgm"];
@@ -20,13 +23,25 @@ export const BUTTONS = {
   FETCH: "① データ取得",
   ANALYSIS: "📋 ChatGPT分析プロンプト",
   PASTE_FC: "📋 貼付（ファクトチェックのレポート）",
+  MAKE: "📋 作成",                       // ChatGPTで手動 の ①台本・②③（group で分ける）
+  PASTE_SCRIPT: "📥 貼付（①台本）",
+  PASTE_REST: "📥 貼付（②③）",
   CK: "✅ CK",
   REC_CK: "📝 記録（CKの結果）",
   FCCK: "🔍 FCCK",
   REC_FCCK: "📝 記録（FCCKの結果）",
   FIX: "🔧 修正",
+  FINISH: "② ChatGPT完了（次へ）",
+  NEWS_IMG: "📋 ニュース画像",
+  READINGS: "🔤 読み替え（台本）",
 };
 const B = BUTTONS;
+// 往復の組：fc＝② ファクトチェック、script＝①台本、rest＝②サムネ/X・③スライド文章（画面の「ChatGPTで手動」）
+export const GROUPS = { fc: "② ファクトチェック", script: "①台本", rest: "②サムネ/X・③スライド文章" };
+const PASTE_OF = { fc: B.PASTE_FC, script: B.PASTE_SCRIPT, rest: B.PASTE_REST };
+const GROUP_OF_PASTE = { [B.PASTE_FC]: "fc", [B.PASTE_SCRIPT]: "script", [B.PASTE_REST]: "rest" };
+// ⚙設定の欄（画面では日をまたいで残る）。dot の新しい日は、前の日の dot の保存から引き継ぐ
+const SETTING_IDS = ["autoFixedHashtags", "autoReadings", "autoModelOverride", "autoTtsVoice", "autoTtsModel", "autoTtsClarity", "autoTtsGap", "autoTtsFormat"];
 
 async function hex(s) {
   const h = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s));
@@ -79,41 +94,127 @@ const lookupOf = (d) => (code) => {
   return d[up] !== undefined ? d[up] : null;
 };
 
+const emptyCounts = () => ({ ck: 0, fcck: 0, fix: 0 });
 function flowOf(ls) {
-  try { return Object.assign({ awaiting: null, log: [], ck: 0, fcck: 0, fix: 0 }, JSON.parse(ls[FLOW] || "{}")); }
-  catch (e) { return { awaiting: null, log: [], ck: 0, fcck: 0, fix: 0 }; }
+  let f = {};
+  try { f = JSON.parse(ls[FLOW] || "{}") || {}; } catch (e) { f = {}; }
+  const counts = f.counts || {};
+  // 前の形（回数が上に直接ある＝② だけ）からの引き継ぎ
+  if (!f.counts && (f.ck || f.fcck || f.fix)) counts.fc = { ck: f.ck || 0, fcck: f.fcck || 0, fix: f.fix || 0 };
+  for (const g of Object.keys(GROUPS)) counts[g] = Object.assign(emptyCounts(), counts[g] || {});
+  return { awaiting: f.awaiting || null, group: f.group || null, log: Array.isArray(f.log) ? f.log : [], counts, finished: f.finished || null };
 }
-const lastOf = (flow, buttons) => [...flow.log].reverse().find((x) => buttons.includes(x.button));
+const inGroup = (flow, g) => flow.log.filter((x) => (x.group || "fc") === g);
+const lastOf = (flow, g, buttons) => [...inGroup(flow, g)].reverse().find((x) => buttons.includes(x.button));
+// その組の FC が「指摘ゼロ」で終わっているか（最後の貼付のあとに、指摘ゼロの FCCK の記録がある）
+function groupDone(flow, g) {
+  const last = lastOf(flow, g, [B.REC_CK, B.REC_FCCK, PASTE_OF[g]]);
+  return !!(last && last.button === B.REC_FCCK && last.noIssues === true);
+}
 function promptVars(date, ls) {
-  const d = core.ssgDatesOf(date);
-  const v = core.ssgPromptVars(d.today, d.prevBizDay);
+  const v = plainVars(date);
   v.textbox = ls[PREFIX + "autoRankOut"] || "";
   return v;
 }
+function plainVars(date) { const d = core.ssgDatesOf(date); return core.ssgPromptVars(d.today, d.prevBizDay); }
+const slashDate = (date) => date.replace(/-/g, "/");   // 画面の autoTodayStr と同じ形（2026/12/03）
 function autostateOf(ls) { try { return JSON.parse(ls[PREFIX + "autostate"] || "null") || {}; } catch (e) { return {}; } }
+function videoOf(ls) { try { return JSON.parse(ls[PREFIX + "video"] || "null"); } catch (e) { return null; } }
 
 class Stop extends Error { constructor(status, msg, extra) { super(msg); this.status = status; this.extra = extra || {}; } }
 
+// データを取った時刻の確かめ（2026-12-03 すみぽん「基準日が当日であること、データ取得が 15:30 以降であること」）
+function fetchCheck(st, date, today) {
+  const j = st.fetchedAt ? core.autoJst(st.fetchedAt) : null;
+  const dd = st.sources ? core.autoDataDay(st.sources, st.fetchedAt) : null;
+  const c = {
+    baseDate: date, today, baseIsToday: date === today,
+    fetchedAt: j ? `${j.date} ${j.hm}` : null, fetchedToday: !!j && j.date === date, after1530: !!j && j.hm >= core.AUTO_CLOSE_HM,
+    dataDay: dd ? dd.day : null, dataTime: dd ? dd.time : null, dataIsToday: !!dd && dd.day === date,
+  };
+  c.ok = c.baseIsToday && c.fetchedToday && c.after1530 && c.dataIsToday;
+  return c;
+}
+function needFresh(st, date, today) {
+  if (!st.sources) throw new Stop(409, "先に「① データ取得」をしてください");
+  const c = fetchCheck(st, date, today);
+  if (!c.ok) {
+    const why = !c.baseIsToday ? `基準日 ${date} が今日 ${today} ではありません`
+      : !c.fetchedToday ? `データを取ったのが今日ではありません（${c.fetchedAt}）`
+      : !c.after1530 ? `データを取ったのが ${core.AUTO_CLOSE_HM} より前です（${c.fetchedAt}）。${core.AUTO_CLOSE_HM} 以降にもう一度「① データ取得」をしてください`
+      : `取れたデータの日（${c.dataDay} ${c.dataTime || ""}）が今日ではありません`;
+    throw new Stop(409, why, { check: c });
+  }
+  return c;
+}
+
+// 新しい日を始めるとき、前の日の dot の保存から ⚙設定 の欄を引き継ぐ（画面で日をまたいで残るのと同じ）
+async function carrySettings(bucket, date, ls) {
+  const r = await bucket.list({ prefix: "m/" });
+  const days = (r.objects || []).map((o) => (o.key.match(/^m\/(\d{4}-\d{2}-\d{2})\.json$/) || [])[1]).filter((d) => d && d < date).sort();
+  const prev = days.pop();
+  if (!prev) return;
+  const { ls: pls } = await readDay(bucket, prev);
+  for (const id of SETTING_IDS) if (typeof pls[PREFIX + id] === "string" && !(PREFIX + id in ls)) ls[PREFIX + id] = pls[PREFIX + id];
+}
+
+// 読み替えの表を足し合わせる（同じ「元」は新しいほう）
+function mergeReadings(oldText, newText) {
+  const keyOf = (line) => { const p = core.ssgParseReadings(line).rules[0]; return p ? p.from.toLowerCase() : null; };
+  const newLines = String(newText || "").replace(/\r\n/g, "\n").split("\n").filter((l) => keyOf(l));
+  const newKeys = new Set(newLines.map(keyOf));
+  const kept = String(oldText || "").replace(/\r\n/g, "\n").split("\n").filter((l) => l.trim() && !newKeys.has(keyOf(l)));
+  return kept.concat(newLines).join("\n");
+}
+
+async function callIndexHistory(ctx, until) {
+  const req = new Request(new URL(`/api/index-history?months=${core.VID_HIST_MONTHS}&until=${until}`, ctx.origin));
+  const res = await indexHistoryApi({ request: req, env: ctx.env });
+  const hist = await res.json();
+  if (!hist.ok) throw new Stop(502, hist.error || "指数の推移を取得できませんでした");
+  return hist;
+}
+async function callAnalyze(ctx, body) {
+  const req = new Request(new URL("/api/analyze", ctx.origin), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const res = await analyzeApi({ request: req, env: ctx.env });
+  return res.json();
+}
+
 // ボタンを1つ押す。戻り値 { body, status }（body.ok が true なら保存まで済んでいる）
-// ctx = { env, origin, bucket, date, today, nowMs }、req = { button, text, noIssues, baseRev }
+// ctx = { env, origin, bucket, date, today, nowMs }、req = { button, group, text, noIssues, baseRev }
 export async function press(ctx, req) {
   const { bucket, date } = ctx;
   const { man, ls } = await readDay(bucket, date);
   const have = man ? Number(man.rev) || 0 : 0;
   if (Number(req.baseRev) !== have) throw new Stop(409, `版が変わっています（いま ${have}、送られたのは ${req.baseRev}）。上書きせずに止めました`, { conflict: true, rev: have });
+  if (!man) await carrySettings(bucket, date, ls);
   const flow = flowOf(ls);
   const now = new Date(ctx.nowMs || Date.now()).toISOString();
   const text = typeof req.text === "string" ? req.text : "";
   const needText = () => { if (!text.trim() || text.length > MAX_TEXT) throw new Stop(400, "text（書き戻す内容）が空か長すぎます"); };
   const notAwaiting = () => {
-    if (flow.awaiting) throw new Stop(409, `先に「${flow.awaiting}」で、出したプロンプトの結果を書き戻してください`, { awaiting: flow.awaiting });
+    if (flow.awaiting) throw new Stop(409, `先に「${flow.awaiting}」${flow.group ? `（${GROUPS[flow.group]}）` : ""}で、出したプロンプトの結果を書き戻してください`, { awaiting: flow.awaiting, group: flow.group });
   };
-  const expect = (b) => {
-    if (flow.awaiting !== b) throw new Stop(409, flow.awaiting ? `いま書き戻すのは「${flow.awaiting}」です` : `「${b}」の前に、そのプロンプトを出すボタンを押してください`, { awaiting: flow.awaiting });
+  const expect = (b, g) => {
+    if (flow.awaiting !== b || (flow.group || "fc") !== g) throw new Stop(409, flow.awaiting ? `いま書き戻すのは「${flow.awaiting}」（${GROUPS[flow.group || "fc"]}）です` : `「${b}」（${GROUPS[g]}）の前に、そのプロンプトを出すボタンを押してください`, { awaiting: flow.awaiting, group: flow.group });
   };
+  const wait = (b, g) => { flow.awaiting = b; flow.group = g; };
   const st = autostateOf(ls);
   let out = {}, mark = "", step = "";
-  const log = (o) => flow.log.push(Object.assign({ at: now, button: req.button }, o));
+  const g0 = String(req.group || "");
+  // 押したボタンの組。CK・FCCK・修正・記録は group（fc／script／rest）で分ける。無ければ ②（fc）
+  const NO_GROUP = [B.FETCH, B.FINISH, B.NEWS_IMG, B.READINGS];
+  const group = GROUP_OF_PASTE[req.button] || (req.button === B.ANALYSIS ? "fc" : (g0 || "fc"));
+  if (!GROUPS[group]) throw new Stop(400, `group は ${Object.keys(GROUPS).join("・")} のどれかです`);
+  const log = (o) => flow.log.push(Object.assign({ at: now, button: req.button }, NO_GROUP.includes(req.button) ? {} : { group }, o));
+  const cnt = flow.counts[group];
+  const val = (id) => String(ls[PREFIX + id] || "").trim();
+  let lookup = null;
+  const getLookup = async () => (lookup = lookup || lookupOf(await loadDict(ctx.env, ctx.origin)));
+  const resOf = (fcReport) => (opts) => core.ssgBuildResources(st.sources, opts, { meigaraTable: st.meigaraTable || "", fcReport, lookup });
+  // ①台本・②③ の作成のプロンプト（出力形式の指定なし。CK の「指示」にも使う）
+  const manualBase = async (k) => { await getLookup(); return core.ssgManualBase(k, true, plainVars(date), slashDate(date), resOf(ls[PREFIX + "autoFcReport"] || "")); };
+  const scriptFull = () => core.autoStripScriptTags(core.ssgScriptJoin(ls[PREFIX + "autoScriptOut"], ls[PREFIX + "autoScriptOut2"])).trim();
 
   switch (req.button) {
     case B.FETCH: {
@@ -128,74 +229,184 @@ export async function press(ctx, req) {
       if (!okN) throw new Stop(502, "データを1つも取れませんでした（保存していません）", { sources: (data.sources || []).map((s) => ({ key: s.key, ok: s.ok, reason: s.reason || s.error || "" })) });
       const dd = core.autoDataDay(data.sources, data.fetchedAt);
       if (dd && dd.by === "page" && dd.day !== ctx.today) throw new Stop(409, `取れたのは ${dd.day} のデータ（ページの表示 ${dd.time}）で、今日 ${ctx.today} と違うので使いません`, { dataDay: dd });
-      const dict = await loadDict(ctx.env, ctx.origin);
-      const lookup = lookupOf(dict);
+      const lk = await getLookup();
       const rank = core.ssgGenAnalysisRank(data.sources);
-      const nameRank = core.ssgGenNameRank(data.sources, lookup);
+      const nameRank = core.ssgGenNameRank(data.sources, lk);
       let table = "", rows = [];
-      if (nameRank) { const c = core.ssgConvertNames(nameRank, lookup); rows = c.rows; table = rows.length ? core.ssgMeigaraTable(rows) : ""; }
+      if (nameRank) { const c = core.ssgConvertNames(nameRank, lk); rows = c.rows; table = rows.length ? core.ssgMeigaraTable(rows) : ""; }
       if (rank) ls[PREFIX + "autoRankOut"] = rank;
       if (nameRank) ls[PREFIX + "autoMeigaraIn"] = nameRank;
       if (table) ls[PREFIX + "autoMeigaraOut"] = table;
-      ls[PREFIX + "autostate"] = JSON.stringify({ sources: data.sources, fetchedAt: data.fetchedAt, meigaraTable: table || st.meigaraTable || "", meigaraRows: rows.length ? rows : (st.meigaraRows || []), slideText: st.slideText || "" });
+      const ns = { sources: data.sources, fetchedAt: data.fetchedAt, meigaraTable: table || st.meigaraTable || "", meigaraRows: rows.length ? rows : (st.meigaraRows || []), slideText: st.slideText || "" };
+      ls[PREFIX + "autostate"] = JSON.stringify(ns);
       mark = "fetch"; step = "1";
       const errs = (data.sources || []).filter((s) => !s.ok).map((s) => ({ key: s.key, label: s.label, reason: s.reason || s.error || "" }));
-      log({ ok: okN, err: errs.length });
-      out = { fetchedAt: data.fetchedAt, ok: okN, total: (data.sources || []).length, errors: errs, dataDay: dd, rankChars: rank.length, meigara: rows.length };
+      const check = fetchCheck(ns, date, ctx.today);
+      log({ ok: okN, err: errs.length, checkOk: check.ok });
+      out = { fetchedAt: data.fetchedAt, ok: okN, total: (data.sources || []).length, errors: errs, dataDay: dd, rankChars: rank.length, meigara: rows.length, check,
+        next: check.ok ? B.ANALYSIS : `（止める：${!check.after1530 ? `${core.AUTO_CLOSE_HM} より前の取得` : "基準日・データの日が今日ではない"}）` };
       break;
     }
     case B.ANALYSIS: {
       notAwaiting();
-      if (!st.sources) throw new Stop(409, "先に「① データ取得」をしてください");
-      out = { prompt: core.ssgReasonPrompt(promptVars(date, ls)), next: B.PASTE_FC };
-      flow.awaiting = B.PASTE_FC; step = "2";
+      const check = needFresh(st, date, ctx.today);
+      out = { prompt: core.ssgReasonPrompt(promptVars(date, ls)), next: B.PASTE_FC, check };
+      wait(B.PASTE_FC, "fc"); step = "2";
+      log({ kind: "prompt" });
+      break;
+    }
+    case B.MAKE: {
+      notAwaiting();
+      if (group === "fc") throw new Stop(400, `「${B.MAKE}」は group に script（①台本）か rest（②③）を付けてください`);
+      needFresh(st, date, ctx.today);
+      const before = group === "script" ? "fc" : "script";
+      if (!groupDone(flow, before)) throw new Stop(409, `先に ${GROUPS[before]} の FC を、FCCK の指摘ゼロまで終えてください`, { need: before });
+      out = { prompt: (await manualBase(group)) + core.AP_CODEBLOCK_NOTE, next: PASTE_OF[group] };
+      wait(PASTE_OF[group], group); step = "2";
       log({ kind: "prompt" });
       break;
     }
     case B.PASTE_FC: {
-      expect(B.PASTE_FC); needText();
+      expect(B.PASTE_FC, "fc"); needText();
       ls[PREFIX + "autoFcReport"] = text;
-      flow.awaiting = null; step = "2";
+      flow.awaiting = null; flow.group = null; step = "2";
       log({ kind: "result", chars: text.length });
       out = { chars: text.length, next: B.CK };
       break;
     }
+    case B.PASTE_SCRIPT: case B.PASTE_REST: {
+      expect(req.button, group); needText();
+      // 画面の 📥 貼付 と同じ：コードブロックを外し、同じ後処理を通す
+      const { text: t, blocks } = core.autoStripCodeFence(text);
+      if (!t.trim()) throw new Stop(400, "回答が空です");
+      if (group === "script") {
+        const [a, b] = core.ssgScriptFromAnswer(t);
+        ls[PREFIX + "autoScriptOut"] = a; ls[PREFIX + "autoScriptOut2"] = b;
+        out = { chars: (a + b).length, parts: [a.length, b.length] };
+      } else {
+        let p;
+        try { p = core.autoManualSplitRest(t); } catch (e) { throw new Stop(400, e.message); }
+        const dict = await loadDict(ctx.env, ctx.origin);
+        const sns = core.ssgSnsFromAnswer(p.sns, [], dict, ls[PREFIX + "autoFixedHashtags"] || "");
+        const slide = core.autoApplyRankAbbrev(p.slide);   // ランキングの銘柄名をＨＤ/ＦＧ/Ｇへ確実に変換（APIと同じ）
+        ls[PREFIX + "autoSnsThumb"] = sns.thumb; ls[PREFIX + "autoSnsX"] = sns.x;
+        ls[PREFIX + "autoSlideText"] = slide; ls[PREFIX + "mainInput"] = slide;
+        ls[PREFIX + "autostate"] = JSON.stringify(Object.assign({}, st, { slideText: slide }));
+        out = { thumbChars: sns.thumb.length, xChars: sns.x.length, slideChars: slide.length, warning: sns.q ? undefined : "締めの問いが見つかりません" };
+      }
+      void blocks;
+      flow.awaiting = null; flow.group = null; step = "2";
+      log({ kind: "result", chars: text.length });
+      out.next = B.CK;
+      break;
+    }
     case B.CK: {
       notAwaiting();
-      const report = String(ls[PREFIX + "autoFcReport"] || "").trim();
-      if (!report) throw new Stop(409, "② のレポート欄が空です（先に「📋 ChatGPT分析プロンプト」→「📋 貼付（ファクトチェックのレポート）」）");
-      flow.ck += 1;
-      out = { prompt: core.ssgCkPrompt(promptVars(date, ls), report), next: B.REC_CK, round: flow.ck };
-      flow.awaiting = B.REC_CK; step = "2";
-      log({ kind: "prompt", round: flow.ck });
+      let prompt;
+      if (group === "fc") {
+        const report = val("autoFcReport");
+        if (!report) throw new Stop(409, "② のレポート欄が空です（先に「📋 ChatGPT分析プロンプト」→「📋 貼付（ファクトチェックのレポート）」）");
+        prompt = core.ssgCkPrompt(promptVars(date, ls), report);
+      } else {
+        const report = group === "script" ? scriptFull() : core.ssgManualRestReport(val("autoSnsThumb"), val("autoSnsX"), val("autoSlideText"));
+        if (group === "script" ? !report : !(val("autoSnsThumb") || val("autoSnsX") || val("autoSlideText"))) throw new Stop(409, `先に ${GROUPS[group]} の回答を「${PASTE_OF[group]}」で書き戻してください`);
+        if (!lastOf(flow, group, [PASTE_OF[group]])) throw new Stop(409, `先に ${GROUPS[group]} の回答を「${PASTE_OF[group]}」で書き戻してください`);
+        prompt = core.ssgManualCkPrompt(await manualBase(group), String(report).trim());
+      }
+      cnt.ck += 1;
+      out = { prompt, next: B.REC_CK, round: cnt.ck };
+      wait(B.REC_CK, group); step = "2";
+      log({ kind: "prompt", round: cnt.ck });
       break;
     }
     case B.REC_CK: case B.REC_FCCK: {
-      expect(req.button); needText();
+      expect(req.button, group); needText();
       const isCk = req.button === B.REC_CK;
-      if (!isCk) flow.fcck += 1;
-      log({ kind: "result", round: flow.ck, noIssues: req.noIssues === true, text: text.slice(0, 20000), chars: text.length });
-      flow.awaiting = null; step = "2";
-      out = { round: flow.ck, noIssues: req.noIssues === true, next: isCk ? B.FCCK : (req.noIssues === true ? "（指摘ゼロ：最終照合へ）" : B.FIX) };
+      if (!isCk) cnt.fcck += 1;
+      log({ kind: "result", round: cnt.ck, noIssues: req.noIssues === true, text: text.slice(0, 20000), chars: text.length });
+      flow.awaiting = null; flow.group = null; step = "2";
+      const after = group === "fc" ? `${B.MAKE}（script）` : group === "script" ? `${B.MAKE}（rest）` : B.FINISH;
+      out = { round: cnt.ck, noIssues: req.noIssues === true, next: isCk ? B.FCCK : (req.noIssues === true ? after : B.FIX) };
       break;
     }
     case B.FCCK: {
       notAwaiting();
-      const last = lastOf(flow, [B.REC_CK, B.REC_FCCK, B.PASTE_FC]);
-      if (!last || last.button === B.PASTE_FC) throw new Stop(409, "先に「✅ CK」を出して、その結果を「📝 記録（CKの結果）」で書き戻してください");
-      out = { prompt: core.AP_VERIFY_PROMPT, next: B.REC_FCCK, round: flow.ck };
-      flow.awaiting = B.REC_FCCK; step = "2";
-      log({ kind: "prompt", round: flow.ck });
+      const last = lastOf(flow, group, [B.REC_CK, B.REC_FCCK, PASTE_OF[group]]);
+      if (!last || last.button === PASTE_OF[group]) throw new Stop(409, `先に「✅ CK」（${GROUPS[group]}）を出して、その結果を「📝 記録（CKの結果）」で書き戻してください`);
+      out = { prompt: core.AP_VERIFY_PROMPT, next: B.REC_FCCK, round: cnt.ck };
+      wait(B.REC_FCCK, group); step = "2";
+      log({ kind: "prompt", round: cnt.ck });
       break;
     }
     case B.FIX: {
       notAwaiting();
-      const last = lastOf(flow, [B.REC_CK, B.REC_FCCK, B.PASTE_FC]);
-      if (!last || last.button !== B.REC_FCCK) throw new Stop(409, "修正は FCCK を通してから（「🔍 FCCK」→「📝 記録（FCCKの結果）」のあと）にしてください");
-      flow.fix += 1;
-      out = { prompt: core.AP_FIX_PROMPT, next: B.PASTE_FC, round: flow.ck };
-      flow.awaiting = B.PASTE_FC; step = "2";
-      log({ kind: "prompt", round: flow.ck });
+      const last = lastOf(flow, group, [B.REC_CK, B.REC_FCCK, PASTE_OF[group]]);
+      if (!last || last.button !== B.REC_FCCK) throw new Stop(409, `修正は FCCK を通してから（「🔍 FCCK」→「📝 記録（FCCKの結果）」のあと）にしてください（${GROUPS[group]}）`);
+      cnt.fix += 1;
+      out = { prompt: core.AP_FIX_PROMPT, next: PASTE_OF[group], round: cnt.ck };
+      wait(PASTE_OF[group], group); step = "2";
+      log({ kind: "prompt", round: cnt.ck });
+      break;
+    }
+    case B.FINISH: {
+      notAwaiting();
+      const missing = [];
+      if (!scriptFull()) missing.push("①台本");
+      if (!val("autoSnsThumb")) missing.push("②サムネ/X");
+      if (!val("autoSlideText")) missing.push("③スライド文章");
+      if (missing.length) throw new Stop(409, "まだ書き戻していません：" + missing.join("・"));
+      const notDone = Object.keys(GROUPS).filter((g) => !groupDone(flow, g));
+      if (notDone.length) throw new Stop(409, `FC が指摘ゼロで終わっていません：${notDone.map((g) => GROUPS[g]).join("・")}`, { notDone });
+      // 全自動版の ChatGPT完了：🎬 動画のデータを作る → 冒頭の一言・まとめ（AI）。画面の autoManualFinish と同じ
+      const textS = ls[PREFIX + "mainInput"] || "";
+      if (!/\[指数\]/.test(textS)) throw new Stop(409, "スライド文章に [指数] がありません（動画のデータを作れません）");
+      const prev = videoOf(ls) || {};
+      const months = prev.months || "3";
+      const pd = core.parseInput(textS).date;
+      const m = String(pd || "").match(/(\d{4})\D(\d{1,2})\D(\d{1,2})/);
+      const vdate = m ? `${m[1]}-${m[2].padStart(2, "0")}-${m[3].padStart(2, "0")}` : date;
+      const histFull = await callIndexHistory(ctx, vdate);
+      const raw = core.ssgScriptJoin(ls[PREFIX + "autoScriptOut"], ls[PREFIX + "autoScriptOut2"]);
+      const vb = core.ssgVidBuild({ text: textS, months, date: vdate, histFull, raw, prev, builtAt: now });
+      const saved = vb.saved;
+      await getLookup();
+      const resources = resOf(ls[PREFIX + "autoFcReport"] || "")().concat([{ label: "台本", text: scriptFull() }, { label: "スライド文章", text: textS }]);
+      const models = core.ssgModelChain("low", ls[PREFIX + "autoModelOverride"] || "");
+      let ai = null, aiError = null;
+      try {
+        const d = await callAnalyze(ctx, { prompt: core.VID_SCREEN_PROMPT, resources, temperature: 0.3, models, json: true });
+        if (!d.ok) throw new Error(d.error || "画面の文を作れませんでした");
+        const sc = core.ssgParseScreenText(d.text);
+        if (sc.headline) saved.data.headline = sc.headline;
+        saved.data.summary = sc.summary;
+        ai = { model: d.model, fellBack: !!d.fellBack, firstModel: models[0], claudeError: d.claudeError || undefined };
+      } catch (e) { aiError = String(e.message || e); }
+      ls[PREFIX + "video"] = JSON.stringify(saved);
+      flow.finished = { at: now, model: ai && ai.model };
+      step = "v";
+      log({ kind: "finish", model: ai && ai.model, aiError });
+      out = { video: { date: saved.data.date, scenes: Object.keys(saved.settings.narration || {}), noScript: vb.noScript, headline: saved.data.headline, summary: !!saved.data.summary },
+        ai, aiError, next: `${B.NEWS_IMG} → ${B.READINGS}` };
+      break;
+    }
+    case B.NEWS_IMG: {
+      // 画像は dot が自分で作る（ツールには書き戻さない）。プロンプトだけ返す
+      const news = val("autoFcReport");
+      out = { prompt: core.ssgNewsImagePrompt(ls[PREFIX + "autoFcReport"] || ""), warning: news ? undefined : "② のレポート欄が空です（材料なしのプロンプトになります）" };
+      log({ kind: "prompt" });
+      break;
+    }
+    case B.READINGS: {
+      notAwaiting(); needText();
+      if (!scriptFull()) throw new Stop(409, "台本がまだありません");
+      const parsed = core.ssgParseReadings(text);
+      if (!parsed.rules.length) throw new Stop(400, "読み替えの行を読めませんでした（1行に1つ「元 → 読み」）", { bad: parsed.bad });
+      const r = core.ssgReadingsApplyAll({ a: ls[PREFIX + "autoScriptOut"] || "", b: ls[PREFIX + "autoScriptOut2"] || "", video: videoOf(ls), rules: text });
+      ls[PREFIX + "autoScriptOut"] = r.a; ls[PREFIX + "autoScriptOut2"] = r.b;
+      if (r.video) ls[PREFIX + "video"] = JSON.stringify(r.video);
+      ls[PREFIX + "autoReadings"] = mergeReadings(ls[PREFIX + "autoReadings"], text);
+      log({ kind: "readings", changes: r.changes });
+      out = { changes: r.changes, bad: r.bad, video: !!r.video };
       break;
     }
     default:
@@ -205,14 +416,17 @@ export async function press(ctx, req) {
   ls[FLOW] = JSON.stringify(flow);
   const r = await saveDay(bucket, date, man, ls, { mark, step, allowShrink: req.button === B.FETCH });
   if (r.status !== 200) return { status: r.status, body: Object.assign({ error: "保存できませんでした" }, r.body) };
-  return { status: 200, body: Object.assign({ ok: true, date, button: req.button, rev: r.body.rev, updatedAt: r.body.updatedAt, awaiting: flow.awaiting, counts: { ck: flow.ck, fcck: flow.fcck, fix: flow.fix } }, out) };
+  return { status: 200, body: Object.assign({ ok: true, date, button: req.button, group: NO_GROUP.includes(req.button) ? undefined : group, rev: r.body.rev, updatedAt: r.body.updatedAt, awaiting: flow.awaiting, awaitingGroup: flow.group, counts: flow.counts }, out) };
 }
 
 // 進み具合（途中から続けるため）
 export function flowSummary(ls) {
   const f = flowOf(ls);
   const last = f.log[f.log.length - 1] || null;
-  return { awaiting: f.awaiting, counts: { ck: f.ck, fcck: f.fcck, fix: f.fix }, last: last && { at: last.at, button: last.button, round: last.round, noIssues: last.noIssues }, steps: f.log.length };
+  const done = Object.fromEntries(Object.keys(GROUPS).map((g) => [g, groupDone(f, g)]));
+  const readings = f.log.filter((x) => x.kind === "readings").map((x) => ({ at: x.at, changes: x.changes }));
+  return { awaiting: f.awaiting, awaitingGroup: f.group, counts: f.counts, done, finished: f.finished, readings,
+    last: last && { at: last.at, button: last.button, group: last.group, round: last.round, noIssues: last.noIssues }, steps: f.log.length };
 }
 
 export { Stop };

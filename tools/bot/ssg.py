@@ -7,6 +7,10 @@ dot（ChatGPT）がツールのボタンを押すための道具（2026-12-03）
   python3 tools/bot/ssg.py press "📋 ChatGPT分析プロンプト"      … プロンプトの全文を表示し、prompt.txt にも保存
   python3 tools/bot/ssg.py press "📋 貼付（ファクトチェックのレポート）" --text-file result.txt
   python3 tools/bot/ssg.py press "📝 記録（FCCKの結果）" --text-file fcck.txt [--no-issues]
+  python3 tools/bot/ssg.py press "📋 作成" --group script          … ①台本（--group rest で ②サムネ/X・③スライド文章）
+  python3 tools/bot/ssg.py press "✅ CK" --group script            … CK・FCCK・修正・記録も、①台本・②③ では --group を付ける
+  python3 tools/bot/ssg.py script                                  … いまの台本の全文を表示し、script.txt に保存
+  python3 tools/bot/ssg.py show autoSnsX                           … 欄の中身を表示（autoSlideText・autoSnsThumb など）
 
 ・接続先は環境変数 SSG_BOT_BASE、合言葉は SSG_CF_CLIENT_ID / SSG_CF_CLIENT_SECRET（値は表示しない）。
 ・押す前に今の版を読み、その版を baseRev として送る。通信の失敗のやり直しは同じ印（requestId）で送るので二重にならない。
@@ -72,17 +76,37 @@ def main():
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("day")
+    sub.add_parser("script")
+    sh = sub.add_parser("show")
+    sh.add_argument("name")
     p = sub.add_parser("press")
     p.add_argument("button")
     p.add_argument("--text-file")
     p.add_argument("--no-issues", action="store_true")
+    p.add_argument("--group", choices=["fc", "script", "rest"])
     a = ap.parse_args()
 
     today, day = today_and_day()
     if a.cmd == "day":
         print(json.dumps({k: day.get(k) for k in ("date", "rev", "updatedAt", "step", "flow")}, ensure_ascii=False, indent=2))
         return
+    if a.cmd in ("script", "show"):
+        names = ["autoScriptOut", "autoScriptOut2"] if a.cmd == "script" else [a.name]
+        parts = []
+        for n in names:
+            st, r = call("GET", f"field?date={today}&name={n}")
+            if not (st == 200 and r.get("ok")):
+                fail(f"欄 {n} を読めません（HTTP {st} {r.get('error', '')}）")
+            parts.append((r.get("text") or "").strip())
+        text = "\n".join(p for p in parts if p)
+        if a.cmd == "script":
+            with open("script.txt", "w", encoding="utf-8") as f:
+                f.write(text)
+        print(text)
+        return
     body = {"button": a.button, "baseRev": day.get("rev", 0), "requestId": "dot-" + uuid.uuid4().hex[:16]}
+    if a.group:
+        body["group"] = a.group
     if a.text_file:
         with open(a.text_file, encoding="utf-8") as f:
             body["text"] = f.read()

@@ -188,10 +188,498 @@ function ssgCkPrompt(vars, report){
   return final;
 }
 
+
+// ===== 2026-12-03（2回目）：index.html から中身を変えずに移したもの =====
+// ランキングの銘柄名を略記へ（ホールディングス→ＨＤ 等）。順序重要（FG→HD→G）
+function autoAbbrevName(name){
+  return String(name)
+    .replace(/フィナンシャルグループ/g, 'ＦＧ')
+    .replace(/ホールディングス/g, 'ＨＤ')
+    .replace(/グループ/g, 'Ｇ');
+}
+// スライド文章の「ランキング系セクションの銘柄名」だけ略記変換（ニュース・表紙・指数・業種は対象外）
+function autoApplyRankAbbrev(text){
+  const rankSections=new Set(['上昇率','下落率','寄与度','売買代金']);
+  let cur=null;
+  return text.split('\n').map(line=>{
+    const secM=line.trim().match(/^\[(.+)\]$/);
+    if(secM){ cur=secM[1]; return line; }
+    if(cur && rankSections.has(cur) && line.includes('|')){
+      const parts=line.split('|');
+      parts[0]=autoAbbrevName(parts[0]);   // 銘柄名は先頭フィールド
+      return parts.join('|');
+    }
+    return line;
+  }).join('\n');
+}
+// 売買代金(円) → 「◯◯億円」に丸める
+function autoYenToOku(v){
+  const n=parseInt(String(v).replace(/[^\d]/g,''),10);
+  if(!n) return v;
+  return Math.round(n/1e8).toLocaleString('en-US')+'億円';
+}
+// 日経の行データ → 人が読める1行テキスト
+function autoRowsToText(rows, withValue){
+  return rows.map(r=>{
+    let s = `${r.rank}位 ${r.code} ${r.name}（${r.industry}） 変動率${r.rate}% 株価${r.price} 前日比${r.change}`;
+    if(withValue) s += ` 売買代金${autoYenToOku(r.value)}`;
+    return s;
+  }).join('\n');
+}
+// 指数は「日経平均・TOPIX・東証スタンダードTOP20・東証グロースCore」の4つに固定して渡す
+function autoIndexToText(rows){
+  const nikkei=rows.find(r=>r.name==='日経平均');
+  const topix=rows.find(r=>r.name==='TOPIX');
+  const std=rows.find(r=>/スタンダード/.test(r.name)&&/TOP20/.test(r.name));
+  const gro=rows.find(r=>/グロース/.test(r.name)&&/Core/.test(r.name));
+  const line=(nm,r)=>r?`${nm}｜${r.value}｜${r.change}｜${r.pct}`:'';
+  return [line('日経平均',nikkei),line('TOPIX',topix),line('東証スタンダードTOP20',std),line('東証グロースCore',gro)].filter(Boolean).join('\n');
+}
+function autoSectorToText(rows){ return rows.map(r=>`${r.name} ${r.rate} PER${r.per}`).join('\n'); }
+// ===== 「AIに送る全文」プレビュー（送信と同じ組み立て。CF側の資料整形も再現）=====
+function autoFmtPayload(prompt, resources){
+  const resText=(resources||[]).map(r=>`【${r.label}】\n${r.text}`).join('\n\n');
+  return resText ? `以下の資料のみを根拠として、指示に厳密に従って回答してください。資料に無い情報を創作しないでください。\n\n===== 資料 =====\n${resText}\n\n===== 指示 =====\n${prompt}` : prompt;
+}
+// 全自動版の台本は、動画で場面ごとに使うため [区切り名] の行を付けさせる（自動版・手動版のコピーには付けない）
+const AUTO_SCRIPT_TAGS = ['オープニング','指数','寄与度','業種','値上がり率','値下がり率','売買代金','ニュース','まとめ'];
+// 【動画の読み上げとして】は【構成】のすぐ後ろに入れる（末尾だと長いルールの後ろで守られにくかった）
+const AUTO_SCRIPT_VIDEO_RULES = `【動画の読み上げとして】\n・ランキングや数字は動画の画面に出ます。各区切りの最初の文を「〜では」「〜には」のような、何の話かを示す言い方で始めず、銘柄名や業種名から始めてください。\n・数字は全部を読まず、要点になるものだけにしてください。\n・ひとつの区切りの中で、同じ内容を、言い換えても同じ言葉でも、くり返し言わないでください。\n・オープニングとまとめで「本日」と言うところは、月日で言ってください。\n・オープニングでは、個別の指数の値動きは言わないでください。\n・「東証相場」や「東証」と書く必要はありません。\n`;
+const AUTO_SCRIPT_PARTS_NOTE = `\n【出力の形】\n・動画の場面に合わせるため、台本の各部分の前に、次のうち当てはまる区切りを1行で書いてください。この行は読み上げません。\n${AUTO_SCRIPT_TAGS.map(t=>'['+t+']').join(' ')}`;
+const AUTO_SCRIPT_FREE_ORDER = '・以下の【構成】の 2～6 は順番を問いません。\n';
+// 台本から [区切り名] の行を除く（読み上げ・コピー・文字数で使う）
+const AUTO_SCRIPT_TAG_RE = new RegExp('^\\s*[\\[［【]\\s*(' + AUTO_SCRIPT_TAGS.join('|') + ')\\s*[\\]］】]\\s*$');
+function autoStripScriptTags(text){ return String(text||'').split('\n').filter(l=>!AUTO_SCRIPT_TAG_RE.test(l)).join('\n'); }
+// 台本を区切りごとに分ける（{オープニング:'…', 指数:'…', …}）。区切りが無ければ {}
+function autoScriptSections(text){
+  const out={}; let cur=null;
+  for(const line of String(text||'').replace(/\r\n/g,'\n').split('\n')){
+    const m=line.match(AUTO_SCRIPT_TAG_RE);
+    if(m){ cur=m[1]; if(!(cur in out)) out[cur]=''; continue; }
+    if(cur && line.trim()) out[cur]+=(out[cur]?'\n':'')+line.trim();
+  }
+  return out;
+}
+const AUTO_SNS_PROMPT = `あなたはYouTube「東証マーケット振り返り」動画の担当です。本日のデータ（資料）を基に、サムネ案とX投稿文を作成してください。
+
+【サムネ案（3本＋最有力）】
+・スラッシュ区切りの1行（上段／中段／下段）。上段＝感情・問題提起／中段＝その日の注目点／下段＝具体的な問いかけ。
+・「え、なんで？」と思わせるギャップを優先。順当な結論は禁止。
+・禁止：！ ？ 数値 株価の方向性（上昇/下落の明示） スペース 引用符。1・3段目は全角8〜10文字、2段目は6〜9文字。
+
+【X投稿文】
+・その日の市場環境（相場全体を動かした出来事）と、それを受けてどういう銘柄が動いたかを書く。銘柄名は、注目すべきものに絞る。
+・ランキングや変動率などの数値を細かく記述する必要はない。
+・絵文字を交え、ハッシュタグも含めて全角120文字程度。銘柄名を入れて興味を引く。煽り・断定は避ける。
+・見る人が検索しそうな・見たくなる銘柄名やキーワード（出来事・企業・製品・テーマの名前など）が出てきたら、その直前に「#」を付けてハッシュタグ化する。「#」と銘柄名の間は空けず、「#銘柄名」の前と後ろに半角スペースを入れる。銘柄名は正式名称のまま区切らない。ただし「ホールディングス」は省き（前の「・」や空白も残さない）、省いて3文字以内になるときは「HD」を付ける。
+・ハッシュタグが5個に満たないときだけ、同様のルールで選定したハッシュタグを末尾に足し、合わせて5個までにする。本文中のハッシュタグと同じものは書かない。
+・上記以外の、汎用的な用語（株式投資、日本株 など）のハッシュタグは不要。
+・社名・銘柄名の前に「米」などの国名を付けない。国を言う必要があるときは「米国」と書く。
+
+【締めの問い】
+・まず、その日の市場で注目すべき点について短くまとめてください。
+・その文章を、問いかけの形式に変換し、全角25文字程度にまとめてください。
+　例：AはBである→AがBになったのはなぜか。　Bは～でAが広がったと思いますか。　など（あくまでも例で形式は問わない）
+・問いは、注目点を受けて市場で起きたことについて問う形にする。
+・問いは「〜でしょうか」か「〜と思いますか」で終える文章とする。
+
+出力は必ず次の形式（区切り「===」を厳守）:
+🎨サムネ案
+①上段／中段／下段
+②上段／中段／下段
+③上段／中段／下段
+最有力：①〜③のいずれか（理由）
+===
+🕊️X投稿文
+（本文・絵文字あり。末尾のハッシュタグは、足すときだけ書く）
+===
+■注目点
+（注目すべき点の短いまとめ）
+■締めの問い
+（問いかけの1文）`;
+// 全自動版の X投稿文だけに足す1行（自動版のプロンプトは変えない）
+const AUTO_SNS_FULL_NOTE = '\n・「東証相場」や「東証」と書く必要はありません。';
+// ②③の返答の区切りの行（この順で1行ずつ）
+const AUTO_MANUAL_REST_MARKS=['■サムネ/X','■スライド文章'];
+// 締めの問い（2026-11-21 すみぽん）：返答の3つ目の部分の「■締めの問い」の次の1文。無ければ ''
+function snsCloseQuestion(part){
+  const lines=String(part||'').split('\n').map(l=>l.trim());
+  const i=lines.findIndex(l=>l.replace(/[\s*]/g,'')==='■締めの問い');
+  if(i<0) return '';
+  return lines.slice(i+1).find(l=>l && !l.startsWith('■')) || '';
+}
+// X投稿文の本文の後ろ（末尾のハッシュタグだけの行より前）に、締めの問いをつなげる
+function snsJoinQuestion(x, q){
+  if(!q) return x;
+  q=String(q).replace(/[Ａ-Ｚａ-ｚ０-９]/g, c=>String.fromCharCode(c.charCodeAt(0)-0xFEE0));   // 問いの全角の英数字は半角に（本文の「AI」とそろえる）
+  const lines=String(x||'').split('\n');
+  let k=lines.length;
+  while(k>0 && (!lines[k-1].trim() || /^([#＃][^\s#＃　]+[\s　]*)+$/.test(lines[k-1].trim()))) k--;
+  if(k===0) return q+(x?'\n'+x:'');
+  let last=lines[k-1].replace(/\s+$/,'');
+  // 文の終わり（。！？）のあとに同じ行で付いている末尾のハッシュタグは、問いの後ろ（いちばん最後）へ移す（2026-11-21 すみぽん）
+  const tail=last.match(/([。！？!?])((?:[\s　]*[#＃][^\s#＃　]+)+)$/);
+  let moved='';
+  if(tail){ moved=tail[2].trim().replace(/[\s　]+/g,' '); last=last.slice(0, last.length-tail[2].length); }
+  lines[k-1]=last+(/[#＃][^\s#＃　]+$/.test(last)?' ':'')+q;   // 本文がハッシュタグで終わっていたら、タグに続かないよう空ける
+  if(moved){
+    const t=lines.findIndex((l,i)=>i>=k && l.trim());   // もともと末尾にあるハッシュタグの行
+    if(t>=0) lines[t]=moved+' '+lines[t].trim(); else lines.splice(k,0,moved);
+  }
+  return lines.join('\n');
+}
+// ②③の返答を区切りの行で2つに分ける。区切りが欠けていたら止める（欄には入れない）
+function autoManualSplitRest(text){
+  const lines=String(text||'').split('\n');
+  const at=AUTO_MANUAL_REST_MARKS.map(m=>lines.findIndex(l=>l.replace(/[*#\s]/g,'')===m.replace(/\s/g,'')));
+  const miss=AUTO_MANUAL_REST_MARKS.filter((m,i)=>at[i]<0);
+  if(miss.length) throw new Error('区切りの行が見つかりません：'+miss.join('・')+'（欄には入れていません）');
+  if(!(at[0]<at[1])) throw new Error('区切りの行の順番が違います（欄には入れていません）');
+  const part=(a,b)=>lines.slice(a+1,b).join('\n').trim();
+  return { sns:part(at[0],at[1]), slide:part(at[1],lines.length) };
+}
+// ChatGPTの回答からコードブロック（\`\`\`）を外す。{text: 外した文, blocks: 各ブロックの中身}
+// ブロックが無ければそのまま（ChatGPTのコピーボタンで中身だけ写した場合もそのまま通る）
+function autoStripCodeFence(raw){
+  const t=String(raw||'').replace(/\r\n/g,'\n').trim();
+  const blocks=[]; const re=/\`\`\`[^\n]*\n([\s\S]*?)\n?\`\`\`/g; let m;
+  while((m=re.exec(t))) blocks.push(m[1].trim());
+  if(!blocks.length) return { text:t, blocks:[] };
+  // 「===」などブロックの外に書かれた区切りは残す（ブロックの囲いだけ外す）
+  const text=t.replace(re, (_,inner)=>inner.trim()).trim();
+  return { text, blocks };
+}
+// 生成文の無駄な空行を除去（改行が2回以上連続 → 1回に。空白のみの行も空行として除去）
+// ※スライド文章・全情報など構造区切りに空行を使う出力には適用しない
+function autoStripBlankLines(text){
+  return (text||'').replace(/\r\n/g,'\n').replace(/\n[ \t　]*(?=\n)/g,'').trim();
+}
+// 台本の数値からカンマを外す（58,753 → 58753）。数字のあとに3桁が続く「,」「，」だけ（2026-11-25 すみぽん）
+function autoNoNumComma(text){ let t=String(text||''), p; do{ p=t; t=t.replace(/(\d)[,，](\d{3})(?!\d)/g,'$1$2'); }while(t!==p); return t; }
+// 文字列を中央付近の「改行位置」で2分割（区切りは必ず改行に揃える。改行が無ければ後半は空）
+function autoSplitAtMiddleNewline(text){
+  const t=(text||'').replace(/\r\n/g,'\n').trim();
+  const idxs=[]; for(let i=0;i<t.length;i++){ if(t[i]==='\n') idxs.push(i); }
+  if(!idxs.length) return [t, ''];
+  const mid=t.length/2;
+  let best=idxs[0];
+  for(const i of idxs){ if(Math.abs(i-mid)<Math.abs(best-mid)) best=i; }
+  return [t.slice(0,best).trim(), t.slice(best+1).trim()];
+}
+// ==================== PARSER ====================
+function parseInput(text){
+  const data={date:'',sections:{}};
+  let cur=null;
+  for(const raw of text.split('\n')){
+    const t=raw.trim();
+    if(!t) continue;
+    if(t.startsWith('日付:') || t.startsWith('日付：')){ data.date=t.replace(/^日付[：:]\s*/,'').trim(); continue; }
+    if(/^\[.+\]$/.test(t)){ cur=t.slice(1,-1); if(!data.sections[cur]) data.sections[cur]=[]; continue; }
+    if(cur!==null) data.sections[cur].push(t);
+  }
+  return data;
+}
+// 「+1,234.5」「-0.24%」「5,946億円」→ 数
+function vidNum(v){ const n=parseFloat(String(v==null?'':v).replace(/[,，\s円%％倍]/g,'').replace(/[−▲]/g,'-').replace(/＋/g,'+')); return isFinite(n)?n:null; }
+function vidOku(v){ const t=String(v||'').replace(/[,，\s]/g,''); const m=t.match(/(?:([\d.]+)兆)?(?:([\d.]+)億)?/); if(!m||(!m[1]&&!m[2])) return vidNum(t); return (m[1]?parseFloat(m[1])*10000:0)+(m[2]?parseFloat(m[2]):0); }
+function vidSplitDash(lines){ const i=lines.findIndex(l=>/^-{3,}$/.test(l.trim())); return i<0 ? [lines, []] : [lines.slice(0,i), lines.slice(i+1)]; }
+function vidCells(l){ return l.split('|').map(x=>x.trim()); }
+// 取っておいた推移から、対象日までの months か月分を切り出す
+function vidSliceHist(hist, months, date){
+  const d=new Date(date+'T00:00:00Z'); d.setUTCMonth(d.getUTCMonth()-Number(months||3));
+  const since=d.toISOString().slice(0,10);
+  const cut=a=>(a||[]).filter(x=>x.date>=since && x.date<=date);
+  return { nikkei:cut(hist&&hist.nikkei), topix:cut(hist&&hist.topix) };
+}
+// ニュースのカードを、台本のニュースの部分で話す順に並べる（話していないものは後ろ。元の順を保つ）
+// 見出し（無ければ説明）を4文字ずつずらして台本の中を探し、いちばん早く出てくる位置で決める
+// （見出しは「米オープンＡＩの年換算売上高を巡る報道」のように空白が無いことが多く、区切った最初の語では見つからなかった）
+function vidOrderNews(news, text){
+  const norm=x=>String(x||'').normalize('NFKC').replace(/[\s、。・,，.:：「」『』（）()]/g,'');
+  const t=norm(text);
+  if(!t || !news || news.length<2) return news;
+  const firstHit=src=>{
+    const w=norm(src); let best=Infinity;
+    for(let i=0;i+4<=w.length;i++){ const k=t.indexOf(w.slice(i,i+4)); if(k>=0 && k<best) best=k; }
+    return best;
+  };
+  const pos=n=>{ const a=firstHit(n.title); return a<Infinity ? a : firstHit(n.body); };
+  return news.map((n,i)=>({n,i,p:pos(n)})).sort((a,b)=>a.p-b.p || a.i-b.i).map(x=>x.n);
+}
+// 画面に出す文（冒頭の一言・まとめ）。まとめ画像のプロンプトと同じく「特長がわかる・全部は書かない・注目点だけ」
+const VID_SCREEN_PROMPT = `以下の資料と台本をもとに、この日の東証マーケットを振り返る動画の画面に出す文を作ってください。
+・headline：動画の最初に大きく出す、この日の市場をひと言で表す文。25文字以内。台本のオープニングと同じ内容にしてください。
+・feature：最後の「まとめ」に出す、この日のマーケットの特長がわかる1文。40文字以内。
+・points：まとめに出す注目点を3つ。title は何が起きたかがわかる見出しで15文字以内、body は40文字以内。全ての情報を書かず、注目点だけを選んでください。
+・stocks：その注目点に関わる銘柄を、資料のランキング（寄与度・上昇率・下落率・売買代金）から0〜3件。code は証券コード、show は寄与度の数字を出すなら "contrib"、前日比を出すなら "pct"。
+・closing：まとめの図の最後に出す、この日の相場の流れをひと言で表す1文。30文字以内。
+・数字と銘柄名は資料と台本のとおりに書いてください。
+・次の形の JSON だけを出力してください。
+{"headline":"","feature":"","points":[{"title":"","body":"","stocks":[{"code":"","show":"pct"}]}],"closing":""}`;
+const VID_HIST_MONTHS = 6;   // 株探から取るのはこの長さ（期間の選択の最長）。期間を変えるときは取り直さず切り出す
+
+// ===== ここから 2026-12-03（2回目）に index.html から移したもの：①台本・②サムネ/X・③スライド文章・ChatGPT完了・ニュース画像 =====
+// 移したものは中身を変えていない。画面の DOM を読んでいたものは、読む値を引数で受け取る形にした（ssg〜 の名前。画面は同じ名前の auto〜 から呼ぶ）。
+function ssgContribToText(rows, lookup){ return rows.map(r=>`${r.code} ${r.name||lookup(r.code)||''} 寄与度${r.contrib} 株価${r.price}`).join('\n'); }
+function ssgSrcMapOf(sources){ const m={}; (sources||[]).forEach(s=>{ m[s.key]=s; }); return m; }
+// 取得データを resources 配列にまとめる（画面の autoBuildResources）。ctx = { meigaraTable, fcReport, lookup }
+// opts.forExtract=true → URL取得データのみ（銘柄名一覧表・ニュース除く）／opts.raw=true → 構造化ではなく生テキスト
+function ssgBuildResources(sources, opts, ctx){
+  opts = opts || {}; ctx = ctx || {};
+  const res=[];
+  const byKey=ssgSrcMapOf(sources);
+  const add=(label,text)=>{ if(text && String(text).trim()) res.push({label, text:String(text)}); };
+  const get=(k, fn)=>{ const s=byKey[k]; if(!s) return ''; return opts.raw ? (s.text||'') : (s.rows&&s.rows.length ? fn(s.rows) : (s.text||'')); };
+  const contrib=rows=>ssgContribToText(rows, ctx.lookup||(()=>null));
+  add('指数（野村）', get('nomura_index', autoIndexToText));
+  if(!opts.raw && !opts.noVolume){ const nv=byKey.nomura_index&&byKey.nomura_index.volumes; if(nv&&nv.length) add('各市場の出来高・時価総額（野村）', nv.map(v=>`${v.market}｜出来高${v.volume}｜時価総額${v.mcap}`).join('\n')); }
+  add('日経平均寄与度 上位（株探）', get('kabutan_contrib_desc', contrib));
+  add('日経平均寄与度 下位（株探）', get('kabutan_contrib_asc', contrib));
+  add('業種別騰落 上位（株探）', get('kabutan_sector_desc', autoSectorToText));
+  add('業種別騰落 下位（株探）', get('kabutan_sector_asc', autoSectorToText));
+  add('株価上昇率ランキング（日経）', get('nikkei_rise', r=>autoRowsToText(r)));
+  add('株価下落率ランキング（日経）', get('nikkei_drop', r=>autoRowsToText(r)));
+  add('売買代金ランキング（日経）', get('nikkei_value', r=>autoRowsToText(r,true)));
+  if(!opts.forExtract){
+    if(ctx.meigaraTable)  add('銘柄名一覧表（正式名称・これに従って表記統一すること）', ctx.meigaraTable);
+    const news=ctx.fcReport||'';
+    add('急騰・急落銘柄の材料／当日ニュース（ChatGPT作成レポート）', news);
+  }
+  return res;
+}
+// ⑦ 台本のプロンプト（full＝全自動版）
+function ssgScriptPrompt(vars, full){
+  const base=apReplaceVariables(AP_COPY_TEXTS.script, vars);
+  if(!full) return base;   // 自動版は今までどおり
+  return base.replace(AUTO_SCRIPT_FREE_ORDER, '・【構成】の順番どおりに話してください。\n').replace('【ルールの原則】', AUTO_SCRIPT_VIDEO_RULES + '【ルールの原則】') + AUTO_SCRIPT_PARTS_NOTE;
+}
+// ④ スライド文章のプロンプト（todayStr＝「2026/12/03」の形）
+function ssgSlidePrompt(todayStr){ return `本日の日付は ${todayStr} です。出力の「日付:」と[表紙]の日付は必ずこの日付にしてください。\n\n` + AP_COPY_TEXTS.presen1; }
+// 【X投稿文】の決まりの中（出力の形より前）に入れる
+function ssgSnsPrompt(full){ return full ? AUTO_SNS_PROMPT.replace('煽り・断定は避ける。', '煽り・断定は避ける。' + AUTO_SNS_FULL_NOTE) : AUTO_SNS_PROMPT; }
+function ssgManualRestPrompt(full, todayStr){
+  return `以下の【作業1】【作業2】を順に行い、2つの結果を続けて出力してください。
+・それぞれの作業の指示は、その作業の中だけに当てはめてください。
+・各結果の前に、次の区切りの行を1行だけ書いてください。区切りの行は書き換えないでください。
+${AUTO_MANUAL_REST_MARKS.join('\n')}
+
+【作業1】サムネ/X
+${ssgSnsPrompt(full)}
+・サムネ案とX投稿文の間の区切りの「===」は、そのまま書いてください。
+
+【作業2】スライド文章
+${ssgSlidePrompt(todayStr)}`;
+}
+// ChatGPTで手動 の作成のプロンプト（出力形式の指定は付けない。✅ CK の「指示」にもこれを使う）。res(opts)＝資料を作る関数
+function ssgManualBase(k, full, vars, todayStr, res){
+  if(k==='script') return autoFmtPayload(ssgScriptPrompt(vars, full), res({noVolume: full}));
+  if(k==='rest')   return autoFmtPayload(ssgManualRestPrompt(full, todayStr), res());
+  throw new Error('不明な工程: '+k);
+}
+function ssgManualCkPrompt(base, report){
+  return `以下のレポートは、以下の指示でAIが生成したものです。\nレポートのファクトチェックを行い、誤っている個所と指示に沿っていない箇所のみを指摘してください。\n指摘は件数が多くても構わないので、すべて指摘してください。\n指摘がある場合には、指摘箇所、指摘内容、修正後内容を記載してください。\nレイアウトや出力形式に関する指摘は不要です。\n\n--指示--\n${base}\n\n--レポート--\n\n${report}`;
+}
+// ②③ の ✅ CK に入れるレポート（いまの欄の中身）
+function ssgManualRestReport(thumb, x, slide){ const M=AUTO_MANUAL_REST_MARKS; return `${M[0]}\n${thumb}\n===\n${x}\n${M[1]}\n${slide}`; }
+// 台本の返答 → 欄（音声①・音声②）。中央付近の改行で2つに分ける（画面の 📥 貼付（①台本）と同じ）
+function ssgScriptFromAnswer(text){ return autoSplitAtMiddleNewline(autoNoNumComma(autoStripBlankLines(text))); }
+// 前半＋後半（区切りの行は残す）
+function ssgScriptJoin(a, b){ a=String(a||'').trim(); b=String(b||'').trim(); return b ? (a+'\n'+b) : a; }
+
+// X投稿文の「ホールディングス」を省く（2026-11-21 すみぽん）。前の「・」や空白も一緒に消す。
+// 省いたあとの社名が3文字以内なら「HD」を付ける（テス→テスHD、大塚→大塚HD）。東京海上のように4文字以上はそのまま。
+// 社名の切れ目は東証の銘柄名の辞書で確かめる（「発表した大塚ホールディングス」を「発表した大塚」にしない）。辞書に無いものは、ハッシュタグの中だけ文字数で決める
+const snsHdCache=new WeakMap();
+function ssgShortHoldings(text, dict){
+  const esc=x=>x.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+  const short=b=>[...b].length<=3 ? b+'HD' : b;
+  const key=dict||ssgShortHoldings;
+  let snsHdRe=snsHdCache.get(key);
+  if(!snsHdRe){
+    const bases=new Set();
+    Object.values(dict||{}).forEach(n=>{
+      const m=String(n).match(/^(.+?)[・\s　]*ホールディングス$/); if(!m) return;
+      bases.add(m[1]); bases.add(m[1].normalize('NFKC'));
+    });
+    const list=[...bases].filter(Boolean).sort((a,b)=>b.length-a.length).map(esc);
+    snsHdRe=list.length ? new RegExp('('+list.join('|')+')[・\\s　]*ホールディングス','g') : /(?!)/g;
+    snsHdCache.set(key, snsHdRe);
+  }
+  snsHdRe.lastIndex=0;
+  return String(text||'')
+    .replace(snsHdRe,(m,b)=>short(b))
+    .replace(/#([^\s#　・]+)[・\s　]*ホールディングス/g,(m,b)=>'#'+short(b))
+    .replace(/[・ 　]*ホールディングス/g,'');
+}
+// 固定ハッシュタグを投稿文末尾に付加（重複は除外）。raw＝⚙設定の「固定ハッシュタグ」
+function ssgAppendFixedHashtags(text, raw){
+  raw=String(raw||'').trim();
+  if(!raw) return text;
+  const tags=raw.split(/[\s　]+/).filter(Boolean).map(t=>t.startsWith('#')?t:'#'+t);
+  const existing=new Set((text.match(/#[^\s#　]+/g)||[]));
+  const add=tags.filter(t=>!existing.has(t));
+  if(!add.length) return text;
+  return (text.replace(/\s+$/,'')+' '+add.join(' ')).trim();
+}
+// サムネ案・X投稿文の回答 → { thumb, x, q }（欄に入れる文。画面の autoApplySnsText と同じ）
+function ssgSnsFromAnswer(text, blocks, dict, fixedTags){
+  let parts=text.split(/\n?===+\n?/);
+  if(parts.length<2 && blocks && blocks.length>=2) parts=blocks.slice(0,3);
+  const thumb=(parts[0]||'').replace(/^🎨\s*サムネ案\s*/,'').trim();
+  const x=(parts[1]||'').replace(/^🕊️?\s*X投稿文\s*/,'').trim();
+  const q=snsCloseQuestion(parts[2]);
+  return { thumb:autoStripBlankLines(thumb || text), x:ssgAppendFixedHashtags(ssgShortHoldings(snsJoinQuestion(autoStripBlankLines(x), q), dict), fixedTags), q };
+}
+// 📋 ニュース画像（photoNews の {{textbox}} に ② のレポートを差し込む）
+function ssgNewsImagePrompt(news){ return apReplaceVariables(AP_COPY_TEXTS.photoNews, { textbox: news||'' }); }
+
+// テキストのモデルの並び（ov＝⚙設定の「テキストモデル」。空＝自動）
+function ssgModelChain(cls, ov){
+  ov=ov||'';
+  const auto=cls==='high'
+    ? ['gemini-3.8-flash','gemini-3.7-flash','gemini-3.6-flash','gemini-3.5-flash','gemini-3-flash-preview','gemini-3.5-flash-lite','gemini-3.1-flash-lite','gemini-2.5-flash']
+    : ['gemini-3.5-flash-lite','gemini-3.1-flash-lite','gemini-3.8-flash','gemini-3.7-flash','gemini-3.6-flash','gemini-3-flash-preview','gemini-2.5-flash-lite','gemini-2.5-flash'];
+  if(ov && /^claude-/.test(String(ov))) return [ov].concat(auto);
+  if(ov) return [ov];
+  return auto;
+}
+
+// スライド文章（④）→ 動画のデータ（指数の推移と画面の文は別に足す）。tradeDate＝取引のあった日（YYYY-MM-DD）
+function ssgVidDataFromSlide(text, hist, tradeDate){
+  const p=parseInput(text||''); const S=p.sections||{};
+  const date=tradeDate;
+  const idx=(S['指数']||[]).map(vidCells).filter(c=>c.length>=4).map(c=>({ name:c[0], close:vidNum(c[1]), change:vidNum(c[2]), pct:vidNum(c[3]) })).filter(x=>x.close!=null);
+  const points=(arr, close)=>{
+    const pts=(arr||[]).filter(x=>x.date<=date).map(x=>({date:x.date, close:x.close}));
+    if(close!=null){ if(pts.length && pts[pts.length-1].date===date) pts[pts.length-1].close=close; else pts.push({date, close}); }
+    return pts;
+  };
+  const nk=idx.find(x=>/日経平均/.test(x.name)), tp=idx.find(x=>/TOPIX/i.test(x.name));
+  const charts=[];
+  if(nk) charts.push({ ...nk, change:nk.change||0, pct:nk.pct||0, points:points(hist&&hist.nikkei, nk.close) });
+  if(tp) charts.push({ ...tp, change:tp.change||0, pct:tp.pct||0, points:points(hist&&hist.topix, tp.close) });
+  const others=idx.filter(x=>x!==nk && x!==tp).map(x=>({ ...x, change:x.change||0, pct:x.pct||0 }));
+  const [cp, cm]=vidSplitDash(S['寄与度']||[]);
+  const contribRow=c=>({ name:c[0], code:c[1]||'', value:vidNum(c[2]) });
+  const contrib={ plus:cp.map(vidCells).filter(c=>c.length>=3).map(contribRow).filter(x=>x.value!=null), minus:cm.map(vidCells).filter(c=>c.length>=3).map(contribRow).filter(x=>x.value!=null) };
+  const [su, sd]=vidSplitDash(S['業種']||[]);
+  const secRow=c=>({ name:c[0], pct:vidNum(c[1]), per:c[2]||null });
+  const sectors={ up:su.map(vidCells).filter(c=>c.length>=2).map(secRow).filter(x=>x.pct!=null), down:sd.map(vidCells).filter(c=>c.length>=2).map(secRow).filter(x=>x.pct!=null) };
+  const stockRow=c=>({ name:c[0], code:c[1]||'', price:vidNum(c[2]), change:vidNum(c[3]), pct:vidNum(c[4]), amount:c[5]!=null?vidOku(c[5]):null });
+  const stocks=k=>(S[k]||[]).map(vidCells).filter(c=>c.length>=5).map(stockRow).filter(x=>x.price!=null && x.pct!=null).map(x=>({ ...x, change:x.change||0 }));
+  const news=(S['ニュース']||[]).map(vidCells).filter(c=>c[0]).map(c=>({ title:c[0], body:c.slice(1).join('｜') }));
+  return { date, headline:'', charts, others, contrib, sectors, rise:stocks('上昇率'), fall:stocks('下落率'), trading:stocks('売買代金'), news, news_image:null, summary:null, thumbnail:null };
+}
+// 台本（③、[区切り名] つき）→ 場面ごとの読み上げ。raw＝区切りの行を残した台本の全文
+function ssgVidNarration(raw){
+  const sec=autoScriptSections(raw);
+  const j=(...ks)=>ks.map(k=>sec[k]||'').filter(Boolean).join('\n');
+  const map={ cover:j('オープニング'), index:j('指数'), contrib:j('寄与度'), sectors:j('業種'), rise:j('値上がり率'), fall:j('値下がり率'), trading:j('売買代金'), news:j('ニュース'), summary:j('まとめ') };
+  // 読み上げでは「ホールディングス」を言わない（「キオクシア」で通じる。画面の銘柄名は「キオクシアHD」のまま）
+  // src は元の台本の区切りの文。「動画のデータを作る」を押し直したとき、src が同じなら前の文と音声を引き継ぐ
+  const out={}; for(const [k,v] of Object.entries(map)) if(v) out[k]={ text:v.replace(/ホールディングス/g,''), seconds:null, src:v };
+  return out;
+}
+// 🎬 動画のデータを作る（画面の vidBuild の、株探から推移を取ったあとの部分）
+// a = { text:スライド文章, months, date:スライド文章の日付（YYYY-MM-DD）, histFull, raw:台本の全文（区切りつき）, prev:前に作った動画のデータ, builtAt }
+function ssgVidBuild(a){
+  const { text, months, date, histFull, raw } = a;
+  // 動画の日付は「取引のあった日」。スライド文章の日付は作った日（土日なら取引のない日）になるので、株探の日足でその日以前の最後の取引日にする
+  const lastTrade=(histFull.nikkei||[]).map(x=>x.date).filter(d=>d<=date).pop() || date;
+  const data=ssgVidDataFromSlide(text, vidSliceHist(histFull, months, lastTrade), lastTrade);
+  let narration=ssgVidNarration(raw);
+  if(narration.news) data.news=vidOrderNews(data.news, narration.news.text);
+  const prev=a.prev||{};
+  // 一言・まとめは「一言・まとめを AI で作る」で作る。ここでは前に作ったもの（同じ日のもの）を残すだけ
+  if(prev.data && (prev.data.date===data.date || prev.data.date===date)){ data.headline=prev.data.headline||''; data.summary=prev.data.summary||null; }
+  if(!data.headline){ const op=(autoScriptSections(raw)['オープニング']||'').split(/[。\n]/)[0]; data.headline=op; }
+  // 台本に区切りが無いときは、前に入れた場面ごとの台本を消さない
+  const noScript=!Object.keys(narration).length;
+  if(noScript && prev.settings && prev.settings.narration) narration=prev.settings.narration;
+  // 台本が前と同じ場面は、読み上げの長さを引き継ぐ（消すと場面が元の秒数に戻り、読み上げが途中で切れる）
+  const prevNar=(prev.settings&&prev.settings.narration)||{};
+  // 台本のその区切りが前と同じなら、前の文（手で直した文も）と音声の長さをそのまま使う（音声が外れないように）
+  for(const [id,v] of Object.entries(narration)){
+    const p0=prevNar[id]; if(!p0) continue;
+    const same = p0.src!=null ? String(p0.src).trim()===String(v.src).trim() : [v.src, v.text].some(t=>String(p0.text||'').trim()===String(t||'').trim());
+    if(same) narration[id]={ text:p0.text, seconds:p0.seconds??null, src:v.src };
+  }
+  const settings=Object.assign({}, prev.settings||{}, { narration });
+  return { saved:{ months, data, settings, hist:{ nikkei:histFull.nikkei, topix:histFull.topix }, builtAt:a.builtAt||new Date().toISOString() }, noScript };
+}
+// 冒頭の一言・まとめの AI の返答 → { headline, summary }
+function ssgParseScreenText(text){
+  const m=String(text||'').match(/\{[\s\S]*\}/); if(!m) throw new Error('画面の文の形が読めませんでした');
+  const o=JSON.parse(m[0].replace(/,\s*([}\]])/g,'$1'));
+  const stocks=a=>(Array.isArray(a)?a:[]).slice(0,3).map(x=>({ code:String(x&&x.code||'').trim(), show:(x&&x.show)==='contrib'?'contrib':'pct' })).filter(x=>x.code);
+  return { headline:String(o.headline||'').trim(), summary:{ feature:String(o.feature||'').trim(), closing:String(o.closing||'').trim()||null, points:(Array.isArray(o.points)?o.points:[]).slice(0,3).map(x=>({ title:String(x.title||'').trim(), body:String(x.body||'').trim(), stocks:stocks(x.stocks) })).filter(x=>x.title) } };
+}
+
+// ===== 台本の読み替え（2026-12-03 すみぽん「台本の同じ単語を置き換える枠」）=====
+// 読み上げで読み間違えそうな銘柄名などを、台本の中でまとめて置き換える（例：Sansan → サンサン）。
+// rules は1行に1つ「元 → 読み」（→ の代わりに =、⇒、タブでもよい）。# で始まる行は無視。
+// 読みの前後に空白を入れたいときは「」か "" で囲む（例：SUMCO → 「 サムコ 」）。囲みの中はそのまま使う。
+function ssgParseReadings(rules){
+  const out=[], bad=[];
+  for(const line of String(rules||'').replace(/\r\n/g,'\n').split('\n')){
+    const t=line.trim(); if(!t || t.startsWith('#')) continue;
+    const m=t.match(/^(.+?)\s*(?:→|⇒|->|=|＝|\t)\s*(.+)$/);
+    if(!m || !m[1].trim() || !m[2].trim()) { bad.push(t); continue; }
+    let to=m[2].trim();
+    const q=to.match(/^「(.*)」$/) || to.match(/^"(.*)"$/);
+    if(q) to=q[1];
+    if(!to.trim()) { bad.push(t); continue; }
+    out.push({ from:m[1].trim(), to });
+  }
+  out.sort((a,b)=>b.from.length-a.from.length);   // 長いものから置き換える
+  return { rules:out, bad };
+}
+// 台本に読み替えを当てる。区切りの行（[オープニング] など）は変えない。英字だけの「元」は大文字・小文字を区別せず、前後が英数字のときは置き換えない
+function ssgApplyReadings(script, rules){
+  const { rules:list, bad } = typeof rules==='string' ? ssgParseReadings(rules) : { rules:rules||[], bad:[] };
+  const esc=x=>x.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+  const counts=list.map(()=>0);
+  const lines=String(script||'').split('\n').map(line=>{
+    if(AUTO_SCRIPT_TAG_RE.test(line)) return line;
+    // 置き換えた所は印にしておき、あとの規則で置き換え直さない
+    const marks=[];
+    list.forEach((r,i)=>{
+      const ascii=/^[\x20-\x7e]+$/.test(r.from);
+      const re=ascii ? new RegExp('(?<![A-Za-z0-9])'+esc(r.from)+'(?![A-Za-z0-9])','gi') : new RegExp(esc(r.from),'g');
+      line=line.replace(re, ()=>{ counts[i]++; marks.push(r.to); return '\u0000'+(marks.length-1)+'\u0000'; });
+    });
+    return line.replace(/\u0000(\d+)\u0000/g, (_,n)=>marks[+n]);
+  });
+  return { text:lines.join('\n'), changes:list.map((r,i)=>({ from:r.from, to:r.to, count:counts[i] })), bad };
+}
+
+// 台本（音声①・②）と、動画の場面ごとの台本（video.settings.narration の text・src）に読み替えを当てる。数は音声①・②で数える
+function ssgReadingsApplyAll(o){
+  const ra=ssgApplyReadings(o.a, o.rules), rb=ssgApplyReadings(o.b, o.rules);
+  const changes=ra.changes.map((c,i)=>Object.assign({}, c, { count:c.count+rb.changes[i].count }));
+  let video=null;
+  if(o.video && o.video.settings && o.video.settings.narration){
+    video=JSON.parse(JSON.stringify(o.video));
+    for(const n of Object.values(video.settings.narration)){
+      if(n && typeof n.text==='string') n.text=ssgApplyReadings(n.text, o.rules).text;
+      if(n && typeof n.src==='string') n.src=ssgApplyReadings(n.src, o.rules).text;
+    }
+  }
+  return { a:ra.text, b:rb.text, video, changes, bad:ra.bad };
+}
+
 const api = { AP_HOLIDAYS, AP_COMMON, AP_COPY_TEXTS, AP_CODEBLOCK_NOTE, AP_CODEBLOCK_NOTE_SNS, AP_CODEBLOCK_IDS, AP_VERIFY_PROMPT, AP_FIX_PROMPT, AP_INTRO,
   apIsBusinessDay, apMostRecentBizDay, apPrevBizDayOf, apFormatDate, apReplaceVariables, ssgIso, ssgWorkDay, ssgBizDayOf, ssgEffDayOf,
   AUTO_CLOSE_HM, AUTO_OPEN_HM, autoJst, autoDataDay, AUTO_CODE_RE, ssgConvertNames, ssgMeigaraTable, ssgSrcMap, ssgGenAnalysisRank, ssgGenNameRank,
-  ssgPromptVars, ssgDatesOf, ssgReasonPrompt, ssgCkPrompt };
+  ssgPromptVars, ssgDatesOf, ssgReasonPrompt, ssgCkPrompt,
+  autoAbbrevName, autoApplyRankAbbrev, autoYenToOku, autoRowsToText, autoIndexToText, autoSectorToText, autoFmtPayload,
+  AUTO_SCRIPT_TAGS, AUTO_SCRIPT_VIDEO_RULES, AUTO_SCRIPT_PARTS_NOTE, AUTO_SCRIPT_FREE_ORDER, AUTO_SCRIPT_TAG_RE, autoStripScriptTags, autoScriptSections,
+  AUTO_SNS_PROMPT, AUTO_SNS_FULL_NOTE, AUTO_MANUAL_REST_MARKS, snsCloseQuestion, snsJoinQuestion, autoManualSplitRest, autoStripCodeFence,
+  autoStripBlankLines, autoNoNumComma, autoSplitAtMiddleNewline, parseInput, vidNum, vidOku, vidSplitDash, vidCells, vidSliceHist, vidOrderNews,
+  VID_SCREEN_PROMPT, VID_HIST_MONTHS,
+  ssgContribToText, ssgBuildResources, ssgScriptPrompt, ssgSlidePrompt, ssgSnsPrompt, ssgManualRestPrompt, ssgManualBase, ssgManualCkPrompt,
+  ssgManualRestReport, ssgScriptFromAnswer, ssgScriptJoin, ssgShortHoldings, ssgAppendFixedHashtags, ssgSnsFromAnswer, ssgNewsImagePrompt,
+  ssgModelChain, ssgVidDataFromSlide, ssgVidNarration, ssgVidBuild, ssgParseScreenText, ssgParseReadings, ssgApplyReadings, ssgReadingsApplyAll };
 if (typeof module === 'object' && module && module.exports) module.exports = api;
 else Object.assign(root, api);
 })(typeof globalThis !== 'undefined' ? globalThis : this);

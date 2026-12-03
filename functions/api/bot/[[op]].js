@@ -8,7 +8,7 @@
  *                                        ・baseRev は直前に day で見た rev（まだ無い日は 0）。違えば 409 で止める（上書きしない）
  *                                        ・requestId は1回の書き戻しごとの印（英数字・-_ の 8〜64 字）。同じ印のやり直しは書かずに前の結果を返す
  *   GET  /api/bot/sample-image         … 画像（PNG）の受け渡しを確かめるための見本
- *   POST /api/bot/press?date=D         … 画面のボタンを押す（2026-12-03）。本文は JSON { button, text?, noIssues?, baseRev, requestId }
+ *   POST /api/bot/press?date=D         … 画面のボタンを押す（2026-12-03）。本文は JSON { button, group?, text?, noIssues?, baseRev, requestId }
  *                                        button は画面のボタンの名前（例：① データ取得・📋 ChatGPT分析プロンプト）。処理は functions/_shared/bot-ops.js、
  *                                        プロンプトの組み立ては画面と同じ assets/ssg-core.js。権限（管理画面の「使う」・上限）はボタンの名前で効く。
  *
@@ -160,7 +160,7 @@ export async function onRequest(context) {
       if (!Number.isInteger(b.baseRev) || b.baseRev < 0) return done({ ok: false, error: "baseRev（直前に見た版）を付けてください" }, 400);
       if (!REQ_RE.test(reqId)) return done({ ok: false, error: "requestId（英数字・-_ の 8〜64 字）を付けてください" }, 400);
       // 同じ印のやり直しは押し直さず、前の結果（プロンプトも）を返す（二重の生成・書き込みを防ぐ）
-      const sig = await hex(JSON.stringify([b.button, b.text || "", b.noIssues === true, b.baseRev]));
+      const sig = await hex(JSON.stringify([b.button, b.group || "", b.text || "", b.noIssues === true, b.baseRev]));
       const reqKey = `bot/req/${date}/${reqId}.json`;
       const prev = await env.STATE.get(reqKey);
       if (prev) {
@@ -171,7 +171,7 @@ export async function onRequest(context) {
       let r;
       try {
         const dev = env.BOT_DEV_LOCAL === "1" && auth.client === "local-dev";
-        r = await pressButton({ env, origin: url.origin, bucket, date, today: dev ? date : today }, { button: b.button, text: b.text, noIssues: b.noIssues, baseRev: b.baseRev });
+        r = await pressButton({ env, origin: url.origin, bucket, date, today: dev ? date : today }, { button: b.button, group: b.group, text: b.text, noIssues: b.noIssues, baseRev: b.baseRev });
       } catch (e) {
         if (e instanceof Stop) return done(Object.assign({ ok: false, error: e.message }, e.extra), e.status);
         throw e;
