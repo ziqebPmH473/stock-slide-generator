@@ -996,7 +996,7 @@ Appier G|4180|818|+96|+13.30%
     <div style="margin-top:6px;">
       <div class="auto-row">
         <strong style="font-size:11px;color:var(--text);">縦型サムネの文言（枠ごとに1段・枠内の改行がそのまま改行位置）</strong>
-        <button class="btn-mini" onclick="vThumbSyncFromThumb(true)" title="サムネ文言を「：」で分割して取り込みます">📥 サムネ文言から取込</button>
+        <button class="btn-mini" onclick="vThumbSyncFromThumb(true)" title="サムネ文言を「：」で分割して取り込みます（各段の最初の「は」「の」の後ろで自動で改行）">📥 サムネ文言から取込</button>
         <span style="font-size:10px;color:var(--muted);"><span style="color:#ff914d">*橙*</span><span style="color:#5ce1e6">#水#</span><span style="color:#ffde59">%黄%</span></span>
       </div>
       <div class="a2" style="margin-top:4px;">
@@ -1934,8 +1934,29 @@ function vThumbTexts(){
 }
 
 // 「：」区切りのサムネ文言 → 段ごとのテキストへ分割
+// 縦型サムネの段の改行（2026-12-03 すみぽん「日経平均は／半導体の で改行」）：最初の「は」「の」の後ろで1回だけ改行する。
+// 次のときは入れない：すでに改行がある・それが最後の字・前の字がひらがな（「上がったのは」などを割らない）・色の印（*…* #…# %…%）の途中
+function vThumbAutoBreak(text){
+  const t=String(text||'');
+  if(!t || t.includes('\n')) return t;
+  const marks='*#%'; let open=null, prev='';
+  for(let i=0;i<t.length;i++){
+    const c=t[i];
+    if(marks.includes(c)){ open = open===c ? null : (open||c); continue; }
+    // 色の印の中でも、「は」「の」で印が閉じるとき（*日経平均は*）は、閉じた印の後ろで改行する
+    const closes = open && t[i+1]===open;
+    if((!open || closes) && (c==='は'||c==='の') && prev && !/[ぁ-ゖ]/.test(prev)){
+      if(closes) i++;
+      const rest=t.slice(i+1);
+      if(!rest.replace(/[*#%\s]/g,'')) return t;
+      return t.slice(0,i+1)+'\n'+rest.replace(/^\s+/,'');
+    }
+    prev=c;
+  }
+  return t;
+}
 function vThumbSplitSource(text, n){
-  const parts=String(text||'').split(/[：:]/).map(s=>s.trim()).filter(Boolean);
+  const parts=String(text||'').split(/[：:]/).map(s=>vThumbAutoBreak(s.trim())).filter(Boolean);
   if(!parts.length) return new Array(n).fill('');
   if(n===3) return [parts[0]||'', parts[1]||'', parts.slice(2).join('') || ''];
   // 2段構成：サムネ文言の1つ目→1段目、2つ目→2段目（3つ目以降は反映先が無いので使わない）
