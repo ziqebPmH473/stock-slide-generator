@@ -3,7 +3,7 @@
 // 画面のボタンと同じ名前・同じ処理（assets/ssg-core.js）で、dot の保存（chatgpt-dot）のその日の作業を進める。
 // ・プロンプトのボタンは、いまの保存の中身から組み立てた全文を返す（画面のコピーと同じ文）。
 // ・貼付のボタンは、その欄に書いて保存する。
-// ・組（group）：fc＝② ファクトチェック、script＝①台本、rest＝②サムネ/X・③スライド文章。①台本は ② の FC が指摘ゼロで終わってから、②③ は ①台本のあと、ChatGPT完了は3つとも終わってから。
+// ・組（group）：fc＝② ファクトチェック、script＝①台本、rest＝②サムネ/X・③スライド文章。①台本は ② の FC が終わってから（指摘ゼロの FCCK か、修正の貼付。2026-12-05）、②③ は ①台本のあと、ChatGPT完了は3つとも終わってから。
 // ・順番：プロンプトを出したら、その結果を書き戻すまで次のプロンプトは出さない（ssg_botFlow の awaiting）。
 //   CK・FCCK の結果は画面に欄が無いので「📝 記録（CKの結果）」「📝 記録（FCCKの結果）」で残す（ssg_botFlow の log）。
 // ・保存は画面と同じ形（ssg_<欄の id>）。人は画面の「読み込む」でそのまま続きから使える。
@@ -108,10 +108,17 @@ function flowOf(ls) {
 }
 const inGroup = (flow, g) => flow.log.filter((x) => (x.group || "fc") === g);
 const lastOf = (flow, g, buttons) => [...inGroup(flow, g)].reverse().find((x) => buttons.includes(x.button));
-// その組の FC が「指摘ゼロ」で終わっているか（最後の貼付のあとに、指摘ゼロの FCCK の記録がある）
+// その組の FC が終わっているか。次のどちらか（最後の記録で見る）
+// ・指摘ゼロの FCCK の記録
+// ・「🔧 修正」の結果の貼付（2026-12-05 すみぽん：修正のあと FC をもう1回するかは、FC を繰り返す側＝dot が決める）
 function groupDone(flow, g) {
+  const log = inGroup(flow, g);
+  const i = log.map((x) => x.button).lastIndexOf(PASTE_OF[g]);
   const last = lastOf(flow, g, [B.REC_CK, B.REC_FCCK, PASTE_OF[g]]);
-  return !!(last && last.button === B.REC_FCCK && last.noIssues === true);
+  if (!last) return false;
+  if (last.button === B.REC_FCCK) return last.noIssues === true;
+  // 貼付の直前に出したプロンプトが「🔧 修正」なら、修正の貼付（作成・分析の貼付は FC 前なので終わりではない）
+  return last.button === PASTE_OF[g] && i > 0 && log[i - 1].button === B.FIX;
 }
 function promptVars(date, ls) {
   const v = plainVars(date);
@@ -308,7 +315,7 @@ export async function press(ctx, req) {
       if (group === "fc") throw new Stop(400, `「${B.MAKE}」は group に script（①台本）か rest（②③）を付けてください`);
       needFresh(st, date, ctx.today);
       const before = group === "script" ? "fc" : "script";
-      if (!groupDone(flow, before)) throw new Stop(409, `先に ${GROUPS[before]} の FC を、FCCK の指摘ゼロまで終えてください`, { need: before });
+      if (!groupDone(flow, before)) throw new Stop(409, `先に ${GROUPS[before]} の FC を終えてください（指摘ゼロの「${B.REC_FCCK}」か、「${B.FIX}」の結果の貼付）`, { need: before });
       out = { prompt: (await manualBase(group)) + core.AP_CODEBLOCK_NOTE, next: PASTE_OF[group] };
       wait(PASTE_OF[group], group); step = "2";
       log({ kind: "prompt" });
@@ -404,7 +411,7 @@ export async function press(ctx, req) {
       if (!val("autoSlideText")) missing.push("③スライド文章");
       if (missing.length) throw new Stop(409, "まだ書き戻していません：" + missing.join("・"));
       const notDone = Object.keys(GROUPS).filter((g) => !groupDone(flow, g));
-      if (notDone.length) throw new Stop(409, `FC が指摘ゼロで終わっていません：${notDone.map((g) => GROUPS[g]).join("・")}`, { notDone });
+      if (notDone.length) throw new Stop(409, `FC が終わっていません（指摘ゼロの FCCK か、修正の貼付が最後でない）：${notDone.map((g) => GROUPS[g]).join("・")}`, { notDone });
       // 全自動版の ChatGPT完了：🎬 動画のデータを作る → 冒頭の一言・まとめ（AI）。画面の autoManualFinish と同じ
       const textS = ls[PREFIX + "mainInput"] || "";
       if (!/\[指数\]/.test(textS)) throw new Stop(409, "スライド文章に [指数] がありません（動画のデータを作れません）");
