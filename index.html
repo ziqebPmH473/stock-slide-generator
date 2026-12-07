@@ -1965,10 +1965,12 @@ function vThumbAutoBreak(text){
 function vThumbSplitSource(text, n){
   const parts=String(text||'').split(/[：:]/).map(s=>vThumbAutoBreak(s.trim())).filter(Boolean);
   if(!parts.length) return new Array(n).fill('');
-  if(n===3) return [parts[0]||'', parts[1]||'', parts.slice(2).join('') || ''];
+  // 縦の2段目は色の強調をしないので、色の印（* # %）は写さない（2026-12-07 すみぽん）
+  const plain=t=>String(t||'').replace(/[*#%]/g,'');
+  if(n===3) return [parts[0]||'', plain(parts[1]), parts.slice(2).join('') || ''];
   // 2段構成：サムネ文言の1つ目→1段目、2つ目か3つ目（「2段目に取込」で選ぶ）→2段目
   const from=((document.getElementById('vThumbFrom2')||{}).value)==='3' ? 2 : 1;
-  return [parts[0]||'', parts[from]||parts[1]||''];
+  return [parts[0]||'', plain(parts[from]||parts[1])];
 }
 
 // o：ほかの画面（米国版）から使うとき（{ n:段の数, texts:[段ごとの文], label:見出し, date:日付 }）。無ければ東証版の欄から
@@ -3845,10 +3847,14 @@ async function ssgApplyState(o, sync, onDone){
   ssgApplying=true; ssgSyncOff='読み込み直し中'; ssgLoadingShow('☁ 読み込み直しています…', false);
   // localStorage：ssg_* を消してから入れる（BGM の選択は、入れる側に無ければ残す）
   const keep={}; for(const k of SSG_COMMON_LS){ const v=localStorage.getItem(k); if(v!=null) keep[k]=v; }
+  // ⚙設定の欄（音声モデル・声・テキストモデル・読み替えの表など）は、この端末で前に使ったものを残す（2026-12-07 すみぽん「TTS が 3.8 にもどる」）。
+  // 読み込む側の値で上書きすると、ほかの日・ほかの保存（dot など）の古い値や、欄が無い保存では初期値（3.8）に戻ってしまうため。端末に無いときだけ読み込む側の値を使う
+  const keepSet={}; for(const id of AP_SETTING_IDS){ const v=localStorage.getItem(SSG_PREFIX+id); if(v!=null) keepSet[SSG_PREFIX+id]=v; }
   const del=[]; for(let i=0;i<localStorage.length;i++){ const k=localStorage.key(i); if(k && k.startsWith(SSG_PREFIX)) del.push(k); }
   for(const k of del) localStorage.removeItem(k);
   for(const [k,v] of Object.entries(o.ls||{})){ if(k.startsWith(SSG_PREFIX) && !SSG_SYNC_SKIP.includes(k) && typeof v==='string') localStorage.setItem(k, v); }
   for(const [k,v] of Object.entries(keep)) if(localStorage.getItem(k)==null) localStorage.setItem(k, v);
+  for(const [k,v] of Object.entries(keepSet)) localStorage.setItem(k, v);
   // IndexedDB：3つとも空にして入れる。画像・読み上げの日付は今日にする（起動時に「前の日のもの」として消されないように）。BGM は入れる側に無ければ残す
   const today=ssgWorkDay();
   for(const name of SSG_STATE_DBS){
