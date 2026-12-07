@@ -196,11 +196,16 @@ function ssgCkPrompt(vars, report){
 
 // ===== 2026-12-03（2回目）：index.html から中身を変えずに移したもの =====
 // ランキングの銘柄名を略記へ（ホールディングス→ＨＤ 等）。順序重要（FG→HD→G）
+// 前の「・」やスペースも消す（「レゾナック・ホールディングス」→「レゾナックＨＤ」。2026-12-07 すみぽん「レゾナック・HD になっている」。
+// SNS の ssgShortHoldings と同じ扱い）。AI がはじめから「レゾナック・HD」と書いたときも、HD の前の「・」・スペースを消してＨＤにそろえる
 function autoAbbrevName(name){
+  const SEP='[・･\\s　]*';
   return String(name)
-    .replace(/フィナンシャルグループ/g, 'ＦＧ')
-    .replace(/ホールディングス/g, 'ＨＤ')
-    .replace(/グループ/g, 'Ｇ');
+    .replace(new RegExp(SEP+'フィナンシャル'+SEP+'グループ','g'), 'ＦＧ')
+    .replace(new RegExp(SEP+'ホールディングス','g'), 'ＨＤ')
+    .replace(new RegExp(SEP+'グループ','g'), 'Ｇ')
+    .replace(/(?<=\S)[・･\s　]+(?:HD|ＨＤ)(?![A-Za-z0-9Ａ-Ｚａ-ｚ０-９])/g, 'ＨＤ')
+    .replace(/(?<=\S)[・･\s　]+(?:FG|ＦＧ)(?![A-Za-z0-9Ａ-Ｚａ-ｚ０-９])/g, 'ＦＧ');
 }
 // スライド文章の「ランキング系セクションの銘柄名」だけ略記変換（ニュース・表紙・指数・業種は対象外）
 function autoApplyRankAbbrev(text){
@@ -380,7 +385,8 @@ function parseInput(text){
     if(!t) continue;
     if(t.startsWith('日付:') || t.startsWith('日付：')){ data.date=t.replace(/^日付[：:]\s*/,'').trim(); continue; }
     if(/^\[.+\]$/.test(t)){ cur=t.slice(1,-1); if(!data.sections[cur]) data.sections[cur]=[]; continue; }
-    if(cur!==null) data.sections[cur].push(t);
+    // ランキングの銘柄名は、貼付のときに略していない文（前から保存してある文・手で直した文）でもＨＤ／ＦＧ／Ｇにそろえる（「レゾナック・HD」→「レゾナックＨＤ」。2026-12-07）
+    if(cur!==null) data.sections[cur].push(/^(上昇率|下落率|寄与度|売買代金)$/.test(cur) && t.includes('|') ? t.replace(/^[^|]*/, n=>autoAbbrevName(n)) : t);
   }
   return data;
 }
