@@ -1788,6 +1788,13 @@ function getDateStr(data){
 
 // ==================== SLIDE BUILDERS ====================
 
+// サムネ（横・縦）の透かしロゴ（2026-12-07 すみぽん「kessan-tool と同様に、サムネもロゴ画像のすかし」）。
+// kessan-tool の縦サムネと同じ作り：ロゴは帯（黒・白）の前、文字の後ろ（ロゴ z-index:5、文字 z-index:6）。濃さは 8%（kessan-tool のランキング等のサムネと同じ）
+const THUMB_LOGO_SRC = 'assets/logo_sumikko.png';
+const THUMB_LOGO_OPACITY = 0.08;
+function thumbLogo(w){ return `<img src="${THUMB_LOGO_SRC}" alt="" style="position:absolute;left:50%;top:50%;width:${w}px;height:${w}px;transform:translate(-50%,-50%);opacity:${THUMB_LOGO_OPACITY};z-index:5;pointer-events:none;">`; }
+try{ (new Image()).src=THUMB_LOGO_SRC; }catch(e){}   // 先に読んでおく（画像にするときに間に合うように）
+
 function slideThumb(text){
   const parts=text.split(/[：:]/);
   const topText=parts[0]||'';
@@ -1803,16 +1810,16 @@ function slideThumb(text){
   const midHtml=segsToHtml(midSegs,'#004aad');
   const botHtml=segsToHtml(botSegs,'#ffffff');
   const ff=`'Noto Sans JP',sans-serif`;
-  return `<div class="slide" id="s-thumb">
+  return `<div class="slide" id="s-thumb">${thumbLogo(480)}
   <div style="display:flex;flex-direction:column;height:720px;">
     <div style="background:#000;height:${THUMB.hTop}px;display:flex;align-items:center;justify-content:center;overflow:hidden;">
-      <div style="font-size:${topFs}px;font-weight:${THUMB.fontWeightTop};line-height:1;white-space:nowrap;font-family:${ff};transform:translateY(${THUMB.offsetTop}px);">${topHtml}</div>
+      <div style="font-size:${topFs}px;font-weight:${THUMB.fontWeightTop};line-height:1;white-space:nowrap;font-family:${ff};transform:translateY(${THUMB.offsetTop}px);position:relative;z-index:6;">${topHtml}</div>
     </div>
     <div style="background:#fff;height:${THUMB.hMid}px;display:flex;align-items:center;justify-content:center;overflow:hidden;">
-      <div style="font-size:${midFs}px;font-weight:${THUMB.fontWeightMid};line-height:1;white-space:nowrap;font-family:${ff};transform:translateY(${THUMB.offsetMid}px);">${midHtml}</div>
+      <div style="font-size:${midFs}px;font-weight:${THUMB.fontWeightMid};line-height:1;white-space:nowrap;font-family:${ff};transform:translateY(${THUMB.offsetMid}px);position:relative;z-index:6;">${midHtml}</div>
     </div>
     <div style="background:#000;height:${THUMB.hBot}px;display:flex;align-items:center;justify-content:center;overflow:hidden;">
-      <div style="font-size:${botFs}px;font-weight:${THUMB.fontWeightBot};line-height:1;white-space:nowrap;font-family:${ff};transform:translateY(${THUMB.offsetBot}px);">${botHtml}</div>
+      <div style="font-size:${botFs}px;font-weight:${THUMB.fontWeightBot};line-height:1;white-space:nowrap;font-family:${ff};transform:translateY(${THUMB.offsetBot}px);position:relative;z-index:6;">${botHtml}</div>
     </div>
   </div>
 </div>`;
@@ -1891,7 +1898,7 @@ function vThumbBand(lines, sizes, weight, h, bg, defColor, align, padY, lh){
             : align==='flex-start' ? `${padY||0}px ${VTHUMB.paddingX}px 0`
             : `0 ${VTHUMB.paddingX}px`;
   return `<div style="box-sizing:border-box;background:${bg};height:${h}px;display:flex;align-items:${align||'center'};justify-content:center;padding:${pad};overflow:hidden;">
-      <div style="font-weight:${weight};text-align:center;font-family:'Noto Sans JP',sans-serif;">${html}</div>
+      <div style="font-weight:${weight};text-align:center;font-family:'Noto Sans JP',sans-serif;position:relative;z-index:6;">${html}</div>
     </div>`;
 }
 
@@ -2009,7 +2016,7 @@ function slideVThumb(key, o){
     return vThumbBand(lines, sizes, weight, heights[i], st.bg, st.color, aligns[i], i===0 ? margin+shift : margin-shift, lh);
   }).join('');
   const inner = `${vThumbHeader(o)}${bands}${vThumbFooter()}`;
-  return `<div class="slide" id="s-vthumb" style="width:${W}px;height:${H}px;background:#000;">
+  return `<div class="slide" id="s-vthumb" style="width:${W}px;height:${H}px;background:#000;">${thumbLogo(640)}
   <div style="display:flex;flex-direction:column;height:${H}px;">
     ${inner}
   </div>
@@ -4328,7 +4335,7 @@ function ssgSyncBoot(){
 
 const VID_KEY = SSG_PREFIX + 'video';
 const VID_SCRIPT = 'assets/kessan-viz.js';
-const VID_SCRIPT_VER = '2a3207e548';   // 部品の版。kessan-visualizer の npm run to-tse がバンドルの中身から書き換える（変わったときだけブラウザが取り直す）
+const VID_SCRIPT_VER = 'fc3e723c58';   // 部品の版。kessan-visualizer の npm run to-tse がバンドルの中身から書き換える（変わったときだけブラウザが取り直す）
 let vidHandle = null;
 function vidStatus(msg){ const el=document.getElementById('vidStatus'); if(el) el.textContent=msg||''; }
 function vidLoadSaved(){ try{ return JSON.parse(localStorage.getItem(VID_KEY)||'null'); }catch(e){ return null; } }
