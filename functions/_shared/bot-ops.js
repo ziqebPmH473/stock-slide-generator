@@ -33,7 +33,8 @@ export const BUTTONS = {
   FIX: "🔧 修正",
   FINISH: "② ChatGPT完了（次へ）",
   NEWS_IMG: "📋 ニュース画像",
-  READINGS: "🔤 読み替え（台本）",
+  READINGS_SAVE: "🔤 読み替えの登録",          // 表に足すだけ（台本は変えない。2026-12-07 すみぽん）
+  READINGS: "🔤 読み替え（台本）",             // 登録してある表を台本に当てる（表は変えない）
   SCREEN_AI: "一言・まとめを AI で作る",
   NEWS_IMG_PUT: "🖼 ニュース画像を添付",
 };
@@ -236,7 +237,7 @@ export async function press(ctx, req) {
   let out = {}, mark = "", step = "";
   const g0 = String(req.group || "");
   // 押したボタンの組。CK・FCCK・修正・記録は group（fc／script／rest）で分ける。無ければ ②（fc）
-  const NO_GROUP = [B.FETCH, B.FINISH, B.NEWS_IMG, B.READINGS, B.SCREEN_AI, B.NEWS_IMG_PUT];
+  const NO_GROUP = [B.FETCH, B.FINISH, B.NEWS_IMG, B.READINGS_SAVE, B.READINGS, B.SCREEN_AI, B.NEWS_IMG_PUT];
   const group = GROUP_OF_PASTE[req.button] || (req.button === B.ANALYSIS ? "fc" : (g0 || "fc"));
   if (!GROUPS[group]) throw new Stop(400, `group は ${Object.keys(GROUPS).join("・")} のどれかです`);
   const log = (o) => flow.log.push(Object.assign({ at: now, button: req.button }, NO_GROUP.includes(req.button) ? {} : { group }, o));
@@ -430,7 +431,7 @@ export async function press(ctx, req) {
       step = "v";
       log({ kind: "finish", model: ai && ai.model, aiError });
       out = { scenes: scenesOf(saved), video: { date: saved.data.date, noScript: vb.noScript, headline: saved.data.headline, summary: !!saved.data.summary },
-        ai, aiError, next: aiError ? `${B.SCREEN_AI}（一言・まとめだけやり直す）→ ${B.NEWS_IMG} → ${B.NEWS_IMG_PUT} → ${B.READINGS}` : `${B.NEWS_IMG} → ${B.NEWS_IMG_PUT} → ${B.READINGS}` };
+        ai, aiError, next: aiError ? `${B.SCREEN_AI}（一言・まとめだけやり直す）→ ${B.NEWS_IMG} → ${B.NEWS_IMG_PUT} → ${B.READINGS_SAVE} → ${B.READINGS}` : `${B.NEWS_IMG} → ${B.NEWS_IMG_PUT} → ${B.READINGS_SAVE} → ${B.READINGS}` };
       break;
     }
     case B.NEWS_IMG: {
@@ -467,18 +468,30 @@ export async function press(ctx, req) {
       idb["ssg-images"] = (idb["ssg-images"] || []).filter((r) => r && r.key !== "news").concat([{ key: "news", part }]);
       man.idb = idb;
       log({ kind: "image", type: img.type, bytes: img.bytes, name });
-      out = { image: { type: img.type, bytes: img.bytes, name }, next: B.READINGS };
+      out = { image: { type: img.type, bytes: img.bytes, name }, next: `${B.READINGS_SAVE} → ${B.READINGS}` };
+      break;
+    }
+    case B.READINGS_SAVE: {
+      // 読み替えの表に足すだけ。台本（音声①・②と場面ごとの台本）は変えない（2026-12-07 すみぽん「登録と変換の実行は分ける」）
+      notAwaiting(); needText();
+      const parsed = core.ssgParseReadings(text);
+      if (!parsed.rules.length) throw new Stop(400, "読み替えの行を読めませんでした（1行に1つ「元 → 読み」）", { bad: parsed.bad });
+      ls[PREFIX + "autoReadings"] = mergeReadings(ls[PREFIX + "autoReadings"], text);
+      const table = core.ssgParseReadings(ls[PREFIX + "autoReadings"]).rules;
+      log({ kind: "readingsSave", added: parsed.rules.map((x) => ({ from: x.from, to: x.to })) });
+      out = { added: parsed.rules.map((x) => ({ from: x.from, to: x.to })), bad: parsed.bad, readings: ls[PREFIX + "autoReadings"], count: table.length, next: B.READINGS };
       break;
     }
     case B.READINGS: {
-      notAwaiting(); needText();
+      // 登録してある表（画面の「台本の読み替え」の表と同じ欄）を台本に当てる。表は変えない。登録は「🔤 読み替えの登録」で
+      notAwaiting();
+      if (text.trim()) throw new Stop(400, `表を足すのは「${B.READINGS_SAVE}」です（「${B.READINGS}」は登録してある表を台本に当てるだけで、text は受け取りません）`);
       if (!scriptFull()) throw new Stop(409, "台本がまだありません");
-      const parsed = core.ssgParseReadings(text);
-      if (!parsed.rules.length) throw new Stop(400, "読み替えの行を読めませんでした（1行に1つ「元 → 読み」）", { bad: parsed.bad });
-      const r = core.ssgReadingsApplyAll({ a: ls[PREFIX + "autoScriptOut"] || "", b: ls[PREFIX + "autoScriptOut2"] || "", video: videoOf(ls), rules: text });
+      const rules = ls[PREFIX + "autoReadings"] || "";
+      if (!core.ssgParseReadings(rules).rules.length) throw new Stop(409, `読み替えの表が空です（先に「${B.READINGS_SAVE}」）`);
+      const r = core.ssgReadingsApplyAll({ a: ls[PREFIX + "autoScriptOut"] || "", b: ls[PREFIX + "autoScriptOut2"] || "", video: videoOf(ls), rules });
       ls[PREFIX + "autoScriptOut"] = r.a; ls[PREFIX + "autoScriptOut2"] = r.b;
       if (r.video) ls[PREFIX + "video"] = JSON.stringify(r.video);
-      ls[PREFIX + "autoReadings"] = mergeReadings(ls[PREFIX + "autoReadings"], text);
       log({ kind: "readings", changes: r.changes });
       out = { changes: r.changes, bad: r.bad, scenes: r.video ? scenesOf(r.video) : undefined };
       break;

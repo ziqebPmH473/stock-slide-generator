@@ -52,7 +52,8 @@
    Sansan → サンサン
    SUMCO → 「 サムコ 」
    ```
-3. その表を readings.txt にして `press "🔤 読み替え（台本）" --text-file readings.txt`。出力の `changes`（何を何か所）を控え、`scenes` で直ったことを確かめる。
+3. その表を readings.txt にして `press "🔤 読み替えの登録" --text-file readings.txt`（表に足すだけ。台本はまだ変わらない）。出力の `readings`（登録後の表）を確かめる。
+4. `press "🔤 読み替え（台本）"`（--text-file は付けない）で、登録してある表を台本に当てる。出力の `changes`（何を何か所）を控え、`scenes` で直ったことを確かめる。
 
 ## 報告
 

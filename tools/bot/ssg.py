@@ -10,6 +10,8 @@ dot（ChatGPT）がツールのボタンを押すための道具（2026-12-03）
   python3 tools/bot/ssg.py press "📋 作成" --group script          … ①台本（--group rest で ②サムネ/X・③スライド文章）
   python3 tools/bot/ssg.py press "✅ CK" --group script            … CK・FCCK・修正・記録も、①台本・②③ では --group を付ける
   python3 tools/bot/ssg.py press "🖼 ニュース画像を添付" --image news.png   … 作った画像を dot の保存のニュース画像に入れる（PNG・JPEG・WebP、10MB まで）
+  python3 tools/bot/ssg.py press "🔤 読み替えの登録" --text-file readings.txt   … 読み替えの表に足すだけ（台本は変えない）
+  python3 tools/bot/ssg.py press "🔤 読み替え（台本）"            … 登録してある表を台本に当てる
   python3 tools/bot/ssg.py script                                  … いまの台本の全文を表示し、script.txt に保存
   python3 tools/bot/ssg.py scenes                                  … 動画のタブの場面ごとの台本（ChatGPT完了のあと）を表示し、scenes.txt に保存
   python3 tools/bot/ssg.py times                                   … 取得したデータの各ページの日時（画面の「📅 12/03 15:52」）
