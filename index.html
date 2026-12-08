@@ -1095,11 +1095,11 @@ Appier G|4180|818|+96|+13.30%
       <!-- 動画のボタンは部品が vidExportSlot（横：サムネ入りの MP4 だけ）/ vidExportSlotV（縦：サムネ無しの MP4 と 9:16 の縦サムネ画像を別ファイルで）に置く -->
       <span id="vidExportSlot"></span>
       <span id="vidExportSlotV"></span>
-      <!-- 縦型サムネは SNS の投稿に使う（文言は③動画で直す）。4:5 は Instagram の投稿向け -->
+      <!-- 縦型サムネは SNS の投稿に使う（文言は③動画で直す）。初期値は 9:16（2026-12-08 すみぽん）。4:5 は Instagram の投稿向け -->
       <button class="btn-sm" onclick="downloadVThumb(this,'snsVThumbRatio','snsVThumbStatus')" title="③動画の縦型サムネを、選んだサイズの画像で保存">🖼 縦サムネ</button>
       <select id="snsVThumbRatio" style="background:var(--bg);border:1px solid var(--border);color:var(--text);padding:4px 6px;border-radius:5px;font-size:12px;">
-        <option value="45" selected>4:5（1080×1350）Instagram投稿</option>
-        <option value="916">9:16（1080×1920）ストーリー/リール</option>
+        <option value="916" selected>9:16（1080×1920）ストーリー/リール</option>
+        <option value="45">4:5（1080×1350）Instagram投稿</option>
       </select>
       <span id="snsVThumbStatus" style="font-size:11px;color:var(--muted);"></span>
     </div>
