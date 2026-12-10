@@ -606,7 +606,8 @@ function ssgVidBuild(a){
   const prev=a.prev||{};
   // 一言・まとめは「一言・まとめを AI で作る」で作る。ここでは前に作ったもの（同じ日のもの）を残すだけ
   if(prev.data && (prev.data.date===data.date || prev.data.date===date)){ data.headline=prev.data.headline||''; data.summary=prev.data.summary||null; }
-  if(!data.headline){ const op=(autoScriptSections(raw)['オープニング']||'').split(/[。\n]/)[0]; data.headline=op; }
+  // 一言が無いとき（AI の前・AI が空で返したとき）は台本の1文目を使わず、指数の上げ下げから仮の一言を作る（2026-12-10 すみぽん「台本の1文目もやめて」）
+  if(!data.headline) data.headline=ssgHeadlineFallback(data);
   // 台本に区切りが無いときは、前に入れた場面ごとの台本を消さない
   const noScript=!Object.keys(narration).length;
   if(noScript && prev.settings && prev.settings.narration) narration=prev.settings.narration;
@@ -623,6 +624,16 @@ function ssgVidBuild(a){
   }
   const settings=Object.assign({}, prev.settings||{}, { narration });
   return { saved:{ months, data, settings, hist:{ nikkei:histFull.nikkei, topix:histFull.topix }, builtAt:a.builtAt||new Date().toISOString() }, noScript };
+}
+// 仮の一言：東証版は日経平均の円の上げ下げ（例「日経平均 170円高」）、米国版は S&P500 の騰落率（例「S&P500 0.8%高」）。指数が無ければ ''
+function ssgHeadlineFallback(data){
+  const ch=(data&&data.charts)||[];
+  if(data&&data.market==='us'){
+    const c=ch.find(x=>/S&P/.test(x.name))||ch[0]; if(!c || c.pct==null) return '';
+    const p=Math.abs(Number(c.pct)); return p<0.005 ? `${c.name} 横ばい` : `${c.name} ${p.toFixed(1)}%${c.pct>0?'高':'安'}`;
+  }
+  const c=ch.find(x=>/日経平均/.test(x.name)); if(!c || c.change==null) return '';
+  const v=Math.round(Math.abs(Number(c.change))); return v===0 ? '日経平均 横ばい' : `日経平均 ${v}円${c.change>0?'高':'安'}`;
 }
 // 冒頭の一言・まとめの AI の返答 → { headline, summary }
 function ssgParseScreenText(text){
@@ -693,7 +704,7 @@ const api = { AP_HOLIDAYS, AP_COMMON, AP_COPY_TEXTS, AP_CODEBLOCK_NOTE, AP_CODEB
   AUTO_SCRIPT_TAGS, AUTO_SCRIPT_VIDEO_RULES, AUTO_SCRIPT_PARTS_NOTE, AUTO_SCRIPT_FREE_ORDER, AUTO_SCRIPT_TAG_RE, autoStripScriptTags, autoScriptSections,
   AUTO_SNS_PROMPT, AUTO_SNS_FULL_NOTE, AUTO_MANUAL_REST_MARKS, snsCloseQuestion, snsJoinQuestion, autoManualSplitRest, autoStripCodeFence,
   autoStripBlankLines, autoNoNumComma, autoSplitAtMiddleNewline, parseInput, vidNum, vidOku, vidSplitDash, vidCells, vidSliceHist, vidOrderNews,
-  VID_SCREEN_PROMPT, VID_HIST_MONTHS,
+  VID_SCREEN_PROMPT, VID_HIST_MONTHS, ssgHeadlineFallback,
   ssgContribToText, ssgBuildResources, ssgScriptPrompt, ssgSlidePrompt, ssgSnsPrompt, ssgManualRestPrompt, ssgManualBase, ssgManualCkPrompt,
   ssgManualRestReport, ssgScriptFromAnswer, ssgScriptJoin, ssgShortHoldings, ssgAppendFixedHashtags, ssgSnsFromAnswer, ssgNewsImagePrompt,
   ssgModelChain, ssgVidDataFromSlide, ssgVidNarration, ssgStripHd, ssgVidBuild, ssgParseScreenText, ssgParseReadings, ssgApplyReadings, ssgReadingsApplyAll };

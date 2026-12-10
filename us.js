@@ -1133,7 +1133,7 @@ async function usVidBuild(btn, quiet){
     const data = usTseData();
     const prev = usVidLoad() || {};
     if(prev.data && prev.data.date === data.date){ data.headline = prev.data.headline || ''; data.summary = prev.data.summary || null; }
-    if(!data.headline) data.headline = (usScriptSections()['オープニング'] || '').split(/[。\n]/)[0];
+    if(!data.headline) data.headline = ssgHeadlineFallback(data);   // 台本の1文目は使わない（2026-12-10。assets/ssg-core.js）
     if(data.summary && data.summary.auto) data.summary = null;   // 仮のまとめは、いまの台本から作り直す
     usSummaryFallback(data);
     let narration = usNarration();
