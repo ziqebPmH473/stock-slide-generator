@@ -664,6 +664,14 @@ Appier G|4180|818|+96|+13.30%
       <p class="set-note">ふだんは「自動」。固定するのはテストのときだけです。</p>
     </div>
     <div class="set-sec">
+      <div class="auto-row"><strong class="set-h">一言・まとめのモデル</strong>
+      <select id="vidScreenModel" style="background:var(--bg);border:1px solid var(--border);color:var(--text);padding:4px 6px;border-radius:5px;font-size:12px;"></select>
+      </div>
+      <script>(function(){ const src=document.getElementById('autoModelOverride'), dst=document.getElementById('vidScreenModel'); if(!src||!dst) return;
+        Array.from(src.options).forEach((o,i)=>{ const n=document.createElement('option'); n.value=o.value; n.textContent=i===0?'自動（テキストモデルの設定に従う）':o.textContent; dst.appendChild(n); }); })();</script>
+      <p class="set-note">③動画の冒頭の一言とまとめを作る AI だけを変えます（ほかの工程はテキストモデルのまま）。選んだモデルがだめなときは自動の並びで作ります。</p>
+    </div>
+    <div class="set-sec">
       <div class="auto-row"><strong class="set-h">固定ハッシュタグ</strong>
         <input id="autoFixedHashtags" type="text" placeholder="例：#株式投資 #日本株" style="flex:1;min-width:180px;background:var(--bg);border:1px solid var(--border);color:var(--text);padding:4px 6px;border-radius:5px;font-size:12px;">
       </div>
@@ -1064,6 +1072,26 @@ Appier G|4180|818|+96|+13.30%
       <button class="btn" id="vidAiBtn" data-btn="一言・まとめを AI で作る" onclick="vidScreenAi(this)" title="冒頭の一言とまとめ（特長・注目点・締めの1文）を AI で作ります。押すたびに AI を1回呼びます">🤖 一言・まとめを AI で作る</button>
       <span id="vidStatus" style="font-size:11px;color:var(--muted);"></span>
     </div>
+    <!-- 冒頭の一言・まとめを手で直す／ChatGPT で作る（2026-12-10 すみぽん） -->
+    <style>#vidScreenEdit input{background:var(--bg);border:1px solid var(--border);color:var(--text);padding:4px 6px;border-radius:5px;font-size:12px;min-width:0;}</style>
+    <details id="vidScreenEdit" style="max-width:860px;margin-top:8px;" ontoggle="if(this.open) vidEditLoad(true)">
+      <summary style="font-size:12px;color:var(--muted);cursor:pointer;">✏ 冒頭の一言・まとめを手で直す／ChatGPT で作る</summary>
+      <div class="auto-row" style="margin-top:6px;">
+        <button class="btn-copy" onclick="vidScreenManualCopy(this)" title="AI に送るのと同じプロンプト（資料・台本・スライド文章つき）をコピーします">📋 プロンプト（ChatGPT 用）</button>
+        <button class="btn-sm" onclick="vidScreenManualPaste(this)" title="ChatGPT の答え（JSON）をクリップボードから読み、下の欄に入れます（まだ動画には反映しません）">📥 答えを貼付</button>
+        <button class="btn" onclick="vidEditApply(this)">✅ 動画に反映</button>
+        <span id="vidEditStatus" style="font-size:11px;color:var(--muted);"></span>
+      </div>
+      <div style="display:grid;grid-template-columns:7em 1fr;gap:4px 8px;font-size:12px;align-items:center;margin-top:6px;" oninput="vidEditDirty=true">
+        <span style="color:var(--muted)">冒頭の一言</span><input id="vidEdHeadline" maxlength="40">
+        <span style="color:var(--muted)">まとめ：特長</span><input id="vidEdFeature" maxlength="80">
+        <span style="color:var(--muted)">注目点1</span><div style="display:flex;gap:4px;flex-wrap:wrap;"><input id="vidEdT1" placeholder="見出し（このあと にも出ます）" maxlength="30" style="flex:1 1 10em;"><input id="vidEdB1" placeholder="本文" maxlength="80" style="flex:3 1 16em;"><input id="vidEdS1" placeholder="銘柄コード（空白区切り）" title="証券コードを空白で区切って3つまで。前日比を出します（寄与度を出すときはコードの後ろに *）" style="flex:1 1 8em;"></div>
+        <span style="color:var(--muted)">注目点2</span><div style="display:flex;gap:4px;flex-wrap:wrap;"><input id="vidEdT2" placeholder="見出し（このあと にも出ます）" maxlength="30" style="flex:1 1 10em;"><input id="vidEdB2" placeholder="本文" maxlength="80" style="flex:3 1 16em;"><input id="vidEdS2" placeholder="銘柄コード（空白区切り）" title="証券コードを空白で区切って3つまで。前日比を出します（寄与度を出すときはコードの後ろに *）" style="flex:1 1 8em;"></div>
+        <span style="color:var(--muted)">注目点3</span><div style="display:flex;gap:4px;flex-wrap:wrap;"><input id="vidEdT3" placeholder="見出し（このあと にも出ます）" maxlength="30" style="flex:1 1 10em;"><input id="vidEdB3" placeholder="本文" maxlength="80" style="flex:3 1 16em;"><input id="vidEdS3" placeholder="銘柄コード（空白区切り）" title="証券コードを空白で区切って3つまで。前日比を出します（寄与度を出すときはコードの後ろに *）" style="flex:1 1 8em;"></div>
+        <span style="color:var(--muted)">まとめ：締め</span><input id="vidEdClosing" maxlength="60">
+      </div>
+      <div style="font-size:11px;color:var(--muted);margin-top:3px;">注目点の見出しを空にすると、その注目点は出しません。「✅ 動画に反映」で保存して、プレビューを作り直します。</div>
+    </details>
     <!-- 台本の読み替え（2026-12-03 すみぽん：設定ではなく動画のタブに置く。dot の「🔤 読み替え（台本）」と同じ） -->
     <div style="max-width:860px;margin-top:10px;border-top:1px solid var(--border);padding-top:8px;">
       <div class="auto-row"><strong style="font-size:12px;color:var(--text);">台本の読み替え</strong>
@@ -1430,7 +1458,7 @@ function apClearTextarea(id){ apSetValue(id, ''); }
 const AP_STORAGE_IDS = ['apTextbox1','apFcReport','apTextbox2','mainInput','thumbInput',
   'autoFcReport','autoRankOut','autoMeigaraIn','autoMeigaraOut','autoSlideText','autoSnsThumb','autoSnsX','autoScriptOut','autoScriptOut2','autoThumbInput','autoScriptFinal','vThumbL1','vThumbL2','vThumbL3'];
 // 設定系（テキスト一括リセットの対象外・常時保持）
-const AP_SETTING_IDS = ['autoFixedHashtags','autoReadings','vThumbFrom2','autoModelOverride','autoTtsVoice','autoTtsModel','autoTtsClarity','autoTtsGap','autoTtsFormat'];   // 読み上げの補正・間・形式も保持（読み込み直し・取込で音が変わらないように）
+const AP_SETTING_IDS = ['autoFixedHashtags','autoReadings','vThumbFrom2','autoModelOverride','vidScreenModel','autoTtsVoice','autoTtsModel','autoTtsClarity','autoTtsGap','autoTtsFormat'];   // 読み上げの補正・間・形式も保持（読み込み直し・取込で音が変わらないように）
 const THUMB_DEFAULT = '日経平均は*大幅高*：半導体の強気相場：#日米合意#で%主役交代%';
 const SSG_PREFIX = 'ssg_';
 // サムネ1段目の初期値は、日経平均の値動きから言葉を決める（2％超＝大幅、0.5％未満＝小幅、0.1％未満＝ほぼ横ばい、前日と逆向きなら反発・反落）
@@ -4381,10 +4409,62 @@ async function vidScreenAi(btn){
     if(sc.headline) o.data.headline=sc.headline;
     o.data.summary=sc.summary;
     vidSave(o);
+    vidEditLoad(true);
     await vidMount(true);
     vidStatus('✅ 一言・まとめを作りました');
   }catch(e){ vidStatus('❌ '+e.message); }
   finally{ btn.disabled=false; btn.textContent=old; }
+}
+// ===== 冒頭の一言・まとめを手で直す／ChatGPT で作る（2026-12-10 すみぽん）=====
+// 欄は保存してある動画のデータ（headline・summary）を写したもの。「✅ 動画に反映」で保存し直す。
+// 手で打っている途中（vidEditDirty）は、動画の読み込み直しなどで欄を上書きしない
+let vidEditDirty=false;
+function vidEditSet(id, v){ const el=document.getElementById(id); if(el) el.value=v==null?'':String(v); }
+function vidEditGet(id){ return ((document.getElementById(id)||{}).value||'').trim(); }
+function vidEditFill(headline, summary){
+  const s=summary||{}; const pts=s.points||[];
+  vidEditSet('vidEdHeadline', headline); vidEditSet('vidEdFeature', s.feature); vidEditSet('vidEdClosing', s.closing);
+  for(let i=1;i<=3;i++){ const p=pts[i-1]||{}; vidEditSet('vidEdT'+i, p.title); vidEditSet('vidEdB'+i, p.body); vidEditSet('vidEdS'+i, (p.stocks||[]).map(x=>x.code+(x.show==='contrib'?'*':'')).join(' ')); }
+}
+function vidEditLoad(force){
+  if(vidEditDirty && !force) return;
+  const o=vidLoadSaved(); const d=(o&&o.data)||{};
+  vidEditFill(d.headline||'', d.summary||null);
+  vidEditDirty=false;
+}
+function vidEditStatus(m){ const el=document.getElementById('vidEditStatus'); if(el) el.textContent=m||''; }
+function vidScreenManualCopy(btn){
+  try{
+    if(!AutoState.sources) throw new Error('先に①データ取得をしてください');
+    autoClip(autoFmtPayload(VID_SCREEN_PROMPT, vidScreenResources()) + AP_CODEBLOCK_NOTE, btn);
+    vidEditStatus('📋 コピーしました → ChatGPT に貼り、答えをコピーして「📥 答えを貼付」');
+  }catch(e){ vidEditStatus('❌ '+e.message); }
+}
+async function vidScreenManualPaste(btn){
+  let t='';
+  try{ t=await navigator.clipboard.readText(); }catch(e){}
+  if(!t) t=prompt('ChatGPT の答え（JSON）を貼ってください')||'';
+  if(!t.trim()) return;
+  try{
+    const sc=ssgParseScreenText(t);   // assets/ssg-core.js
+    vidEditFill(sc.headline, sc.summary); vidEditDirty=true;
+    vidEditStatus('📥 欄に入れました。直してから「✅ 動画に反映」を押してください');
+  }catch(e){ vidEditStatus('❌ '+e.message); }
+}
+async function vidEditApply(btn){
+  const o=vidLoadSaved();
+  if(!o || !o.data){ vidEditStatus('先に「動画のデータを作る」を押してください'); return; }
+  const stocks=s=>s.split(/[\s,、]+/).filter(Boolean).slice(0,3).map(c=>({ code:c.replace(/\*$/,''), show:/\*$/.test(c)?'contrib':'pct' }));
+  const points=[1,2,3].map(i=>({ title:vidEditGet('vidEdT'+i), body:vidEditGet('vidEdB'+i), stocks:stocks(vidEditGet('vidEdS'+i)) })).filter(p=>p.title);
+  const feature=vidEditGet('vidEdFeature'), closing=vidEditGet('vidEdClosing');
+  o.data.headline=vidEditGet('vidEdHeadline');
+  o.data.summary=(feature||points.length||closing) ? { feature, closing:closing||null, points } : null;
+  vidSave(o); vidEditDirty=false;
+  if(typeof ssgSyncKick==='function') ssgSyncKick();
+  btn.disabled=true;
+  try{ await vidMount(true); vidEditStatus('✅ 動画に反映しました'+(o.data.headline?'':'（冒頭の一言が空なので、表紙の場面は出ません）')); }
+  catch(e){ vidEditStatus('❌ '+e.message); }
+  finally{ btn.disabled=false; }
 }
 function vidLoadLib(){
   if(window.KessanViz && window.KessanViz.tse) return Promise.resolve(window.KessanViz);
@@ -4405,11 +4485,15 @@ function vidDataFromSlide(text, hist, tradeDate){ return ssgVidDataFromSlide(tex
 // 台本（③、[区切り名] つき）→ 場面ごとの読み上げ
 function vidNarration(){ return ssgVidNarration(autoScriptFullRaw()); }   // assets/ssg-core.js
 
+// 冒頭の一言・まとめの資料（データ・レポート・台本・スライド文章）。AI と ChatGPT 用のコピーで同じもの
+function vidScreenResources(){ return autoBuildResources().concat([{label:'台本', text:autoScriptFull()}, {label:'スライド文章', text:(document.getElementById('mainInput')||{}).value||''}]); }
+// モデルは ⚙設定「一言・まとめのモデル」（空ならテキストモデルの設定）。assets/ssg-core.js
+function vidScreenModels(){ return ssgScreenModelChain((document.getElementById('vidScreenModel')||{}).value||'', (document.getElementById('autoModelOverride')||{}).value||''); }
 async function vidScreenText(){
-  const resources=autoBuildResources().concat([{label:'台本', text:autoScriptFull()}, {label:'スライド文章', text:(document.getElementById('mainInput')||{}).value||''}]);
+  const resources=vidScreenResources();
   // AI の答えが JSON の形で読めなかったときは、もう一度だけ頼み直す（2026-12-03。dot の入口と同じ）
   for(let i=0;;i++){
-    const res=await aiFetch('/api/analyze',{ method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ prompt:VID_SCREEN_PROMPT, resources, temperature:0.3, models:autoModelChain('low'), json:true }) });
+    const res=await aiFetch('/api/analyze',{ method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ prompt:VID_SCREEN_PROMPT, resources, temperature:0.3, models:vidScreenModels(), json:true }) });
     const d=await res.json();
     if(!d.ok) throw new Error(d.error||'画面の文を作れませんでした');
     try{ return ssgParseScreenText(d.text); }   // assets/ssg-core.js
@@ -4444,6 +4528,7 @@ async function vidBuild(btn){
     const r=ssgVidBuild({ text, months, date, histFull, raw:autoScriptFullRaw(), prev:vidLoadSaved()||{} });
     const noScript=r.noScript;
     vidSave(r.saved);
+    vidEditLoad(true);
     await vidMount(true);
     vidStatus('✅ 動画のデータを作りました'+(r.saved.data.summary?'':'（まとめはまだありません。「一言・まとめを AI で作る」で作れます）')+(noScript?'（台本に区切りが無いため、場面ごとの台本は前のままです。全自動版の③で台本を作り直してください）':''));
   }catch(e){ vidStatus('❌ '+e.message); }

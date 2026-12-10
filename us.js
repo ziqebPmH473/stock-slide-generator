@@ -1105,7 +1105,7 @@ const US_SCREEN_PROMPT = `以下の資料と台本をもとに、この日の米
 {"headline":"","feature":"","points":[{"title":"","body":""}],"closing":""}`;
 async function usScreenText(){
   const resources = usResources().concat([{ label: '台本', text: usScriptBody() }]);
-  const res = await aiFetch('/api/analyze', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt: US_SCREEN_PROMPT, resources, temperature: 0.3, models: autoModelChain('low'), json: true }) });
+  const res = await aiFetch('/api/analyze', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt: US_SCREEN_PROMPT, resources, temperature: 0.3, models: ssgScreenModelChain((document.getElementById('vidScreenModel') || {}).value || '', (document.getElementById('autoModelOverride') || {}).value || ''), json: true }) });   // ⚙設定「一言・まとめのモデル」
   const d = await res.json().catch(() => ({ ok: false, error: `HTTP ${res.status}` }));
   if(!d.ok) throw new Error(d.error || '画面の文を作れませんでした');
   const m = String(d.text || '').match(/\{[\s\S]*\}/); if(!m) throw new Error('画面の文の形が読めませんでした');

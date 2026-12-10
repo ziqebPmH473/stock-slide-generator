@@ -555,6 +555,13 @@ function ssgModelChain(cls, ov){
   return auto;
 }
 
+// 冒頭の一言・まとめだけのモデル（2026-12-10 すみぽん「これだけモデルを変えられるように」）。
+// screenOv＝⚙設定「一言・まとめのモデル」。選んであればそれを先に試し、だめなら今までの並び（軽い用）に戻る。空なら今までどおり（テキストモデルの設定に従う）
+function ssgScreenModelChain(screenOv, ov){
+  screenOv=String(screenOv||'');
+  if(!screenOv) return ssgModelChain('low', ov);
+  return [screenOv].concat(ssgModelChain('low', '').filter(m=>m!==screenOv));
+}
 // スライド文章（④）→ 動画のデータ（指数の推移と画面の文は別に足す）。tradeDate＝取引のあった日（YYYY-MM-DD）
 function ssgVidDataFromSlide(text, hist, tradeDate){
   const p=parseInput(text||''); const S=p.sections||{};
@@ -704,7 +711,7 @@ const api = { AP_HOLIDAYS, AP_COMMON, AP_COPY_TEXTS, AP_CODEBLOCK_NOTE, AP_CODEB
   AUTO_SCRIPT_TAGS, AUTO_SCRIPT_VIDEO_RULES, AUTO_SCRIPT_PARTS_NOTE, AUTO_SCRIPT_FREE_ORDER, AUTO_SCRIPT_TAG_RE, autoStripScriptTags, autoScriptSections,
   AUTO_SNS_PROMPT, AUTO_SNS_FULL_NOTE, AUTO_MANUAL_REST_MARKS, snsCloseQuestion, snsJoinQuestion, autoManualSplitRest, autoStripCodeFence,
   autoStripBlankLines, autoNoNumComma, autoSplitAtMiddleNewline, parseInput, vidNum, vidOku, vidSplitDash, vidCells, vidSliceHist, vidOrderNews,
-  VID_SCREEN_PROMPT, VID_HIST_MONTHS, ssgHeadlineFallback,
+  VID_SCREEN_PROMPT, VID_HIST_MONTHS, ssgHeadlineFallback, ssgScreenModelChain,
   ssgContribToText, ssgBuildResources, ssgScriptPrompt, ssgSlidePrompt, ssgSnsPrompt, ssgManualRestPrompt, ssgManualBase, ssgManualCkPrompt,
   ssgManualRestReport, ssgScriptFromAnswer, ssgScriptJoin, ssgShortHoldings, ssgAppendFixedHashtags, ssgSnsFromAnswer, ssgNewsImagePrompt,
   ssgModelChain, ssgVidDataFromSlide, ssgVidNarration, ssgStripHd, ssgVidBuild, ssgParseScreenText, ssgParseReadings, ssgApplyReadings, ssgReadingsApplyAll };
