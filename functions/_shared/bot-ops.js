@@ -238,12 +238,9 @@ export async function press(ctx, req) {
   const have = man ? Number(man.rev) || 0 : 0;
   if (Number(req.baseRev) !== have) throw new Stop(409, `版が変わっています（いま ${have}、送られたのは ${req.baseRev}）。上書きせずに止めました`, { conflict: true, rev: have });
   if (!man) await carrySettings(bucket, date, ls);
-  // 一言・まとめのモデルと読み替えの表は、人が画面で保存したものに合わせる（読み替えは人の表に dot の表の行を足す。同じ「元」は dot のほう）
+  // 一言・まとめのモデルは、人が画面で保存したものに合わせる（モデルは人が決める。読み替えの表はアカウントごとなので合わせない。2026-12-11 すみぽん）
   const hs = await humanSettings(ctx.env).catch(() => null);
-  if (hs) {
-    for (const id of ["vidScreenModel", "autoModelOverride"]) if (id in hs) ls[PREFIX + id] = hs[id];
-    if ("autoReadings" in hs) ls[PREFIX + "autoReadings"] = mergeReadings(hs.autoReadings, ls[PREFIX + "autoReadings"] || "");
-  }
+  if (hs) for (const id of ["vidScreenModel", "autoModelOverride"]) if (id in hs) ls[PREFIX + id] = hs[id];
   const flow = flowOf(ls);
   const now = new Date(ctx.nowMs || Date.now()).toISOString();
   const text = typeof req.text === "string" ? req.text : "";
