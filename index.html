@@ -4361,48 +4361,7 @@ function ssgSyncBoot(){
   document.addEventListener('visibilitychange', ()=>{
     if(document.visibilityState==='hidden') ssgSyncTick();
     else if(ssgSyncReady && !ssgSyncOff) ssgSyncCheckRemote(false);
-    if(document.visibilityState==='visible') ssgPullDotReadings();
   });
-  setTimeout(ssgPullDotReadings, 3000);
-}
-
-// dot（API）の「🔤 読み替えの登録」で足した行を、この端末の読み替えの表に足す（2026-12-11 すみぽん「API で登録した KDDI が無い」）。
-// dot の登録は dot の保存（chatgpt-dot）にしか入らず、画面はその日を開き直さないと見えなかったため。
-// dot の保存の記録（ssg_botFlow の log の readingsSave）から、前に取り込んだ時刻より後の登録だけを足す（画面で消した行を戻さないように）。
-// 取り込んだ時刻はこの端末だけに持つ（ssg_ の外。サーバー保存・取込には入れない）
-const SSG_DOT_OWNER='chatgpt-dot', SSG_DOT_RD_AT='ssgDotReadingsAt';
-let ssgDotRdBusy=false, ssgDotRdLast=0;
-async function ssgPullDotReadings(){
-  if(SSG_NOSYNC || ssgDotRdBusy || Date.now()-ssgDotRdLast<30000) return;
-  const el=document.getElementById('autoReadings'); if(!el) return;
-  ssgDotRdBusy=true; ssgDotRdLast=Date.now();
-  try{
-    const since=localStorage.getItem(SSG_DOT_RD_AT)||'';
-    const o=await ssgSyncApi('owners=1'); if(!o.ok) return;
-    const dot=(o.owners||[]).find(x=>x.owner===SSG_DOT_OWNER); if(!dot) return;
-    const fq=`&from=${encodeURIComponent(SSG_DOT_OWNER)}`;
-    const days=(dot.days||[]).filter(d=>!since || String(d.updatedAt||'')>since).slice(0,14);
-    const adds=[];
-    for(const d of days){
-      const m=await ssgSyncApi(`date=${d.date}${fq}`); if(!m.ok) continue;
-      const res=await fetch(`/api/state?date=${d.date}&part=${m.manifest.ls}${fq}`,{cache:'no-store'}); if(!res.ok) continue;
-      let flow={}; try{ flow=JSON.parse((await res.json())[SSG_PREFIX+'botFlow']||'{}')||{}; }catch(e){}
-      for(const x of (flow.log||[])) if(x && x.kind==='readingsSave' && Array.isArray(x.added) && (!since || String(x.at||'')>since)) adds.push(x);
-    }
-    let newest=since; for(const d of days) if(String(d.updatedAt||'')>newest) newest=String(d.updatedAt||'');
-    if(adds.length){
-      adds.sort((a,b)=>String(a.at).localeCompare(String(b.at)));
-      const before=el.value;
-      let v=before; for(const x of adds) v=ssgMergeReadings(v, x.added.map(r=>`${r.from} → ${r.to}`).join('\n'));
-      if(v!==before){
-        el.value=v; apSaveField('autoReadings');
-        const st=document.getElementById('autoReadingsStatus');
-        if(st) st.textContent='✅ dot で登録した読み替えを足しました：'+adds.flatMap(x=>x.added.map(r=>r.from)).join('・');
-      }
-    }
-    if(newest) localStorage.setItem(SSG_DOT_RD_AT, newest);
-  }catch(e){ console.warn('dot の読み替えを取り込めませんでした', e); }
-  finally{ ssgDotRdBusy=false; }
 }
 
 const VID_KEY = SSG_PREFIX + 'video';
