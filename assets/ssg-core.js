@@ -654,6 +654,14 @@ function ssgParseScreenText(text){
 // 読み上げで読み間違えそうな銘柄名などを、台本の中でまとめて置き換える（例：Sansan → サンサン）。
 // rules は1行に1つ「元 → 読み」（→ の代わりに =、⇒、タブでもよい）。# で始まる行は無視。
 // 読みの前後に空白を入れたいときは「」か "" で囲む（例：SUMCO → 「 サムコ 」）。囲みの中はそのまま使う。
+// 読み替えの表を足し合わせる（同じ「元」は newText のほう）。dot の登録と、画面で dot の保存を読み込むときに使う
+function ssgMergeReadings(oldText, newText){
+  const keyOf=line=>{ const p=ssgParseReadings(line).rules[0]; return p ? p.from.toLowerCase() : null; };
+  const newLines=String(newText||'').replace(/\r\n/g,'\n').split('\n').filter(l=>keyOf(l));
+  const newKeys=new Set(newLines.map(keyOf));
+  const kept=String(oldText||'').replace(/\r\n/g,'\n').split('\n').filter(l=>l.trim() && !newKeys.has(keyOf(l)));
+  return kept.concat(newLines).join('\n');
+}
 function ssgParseReadings(rules){
   const out=[], bad=[];
   for(const line of String(rules||'').replace(/\r\n/g,'\n').split('\n')){
@@ -714,7 +722,7 @@ const api = { AP_HOLIDAYS, AP_COMMON, AP_COPY_TEXTS, AP_CODEBLOCK_NOTE, AP_CODEB
   VID_SCREEN_PROMPT, VID_HIST_MONTHS, ssgHeadlineFallback, ssgScreenModelChain,
   ssgContribToText, ssgBuildResources, ssgScriptPrompt, ssgSlidePrompt, ssgSnsPrompt, ssgManualRestPrompt, ssgManualBase, ssgManualCkPrompt,
   ssgManualRestReport, ssgScriptFromAnswer, ssgScriptJoin, ssgShortHoldings, ssgAppendFixedHashtags, ssgSnsFromAnswer, ssgNewsImagePrompt,
-  ssgModelChain, ssgVidDataFromSlide, ssgVidNarration, ssgStripHd, ssgVidBuild, ssgParseScreenText, ssgParseReadings, ssgApplyReadings, ssgReadingsApplyAll };
+  ssgModelChain, ssgVidDataFromSlide, ssgVidNarration, ssgStripHd, ssgVidBuild, ssgParseScreenText, ssgParseReadings, ssgMergeReadings, ssgApplyReadings, ssgReadingsApplyAll };
 if (typeof module === 'object' && module && module.exports) module.exports = api;
 else Object.assign(root, api);
 })(typeof globalThis !== 'undefined' ? globalThis : this);

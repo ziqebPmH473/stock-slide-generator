@@ -3889,6 +3889,9 @@ async function ssgApplyState(o, sync, onDone){
   for(const k of del) localStorage.removeItem(k);
   for(const [k,v] of Object.entries(o.ls||{})){ if(k.startsWith(SSG_PREFIX) && !SSG_SYNC_SKIP.includes(k) && typeof v==='string') localStorage.setItem(k, v); }
   for(const [k,v] of Object.entries(keep)) if(localStorage.getItem(k)==null) localStorage.setItem(k, v);
+  // 読み替えの表は、ほかのアカウント（dot）の保存を開くときだけ、そちらで足した行をこの端末の表に足す（同じ「元」は読み込む側。2026-12-11 すみぽん「API で読み方登録したのに登録されていない」）
+  const rdKey=SSG_PREFIX+'autoReadings';
+  if(o.fromOther && rdKey in keepSet && typeof (o.ls||{})[rdKey]==='string') keepSet[rdKey]=ssgMergeReadings(keepSet[rdKey], o.ls[rdKey]);
   for(const [k,v] of Object.entries(keepSet)) localStorage.setItem(k, v);
   // IndexedDB：3つとも空にして入れる。画像・読み上げの日付は今日にする（起動時に「前の日のもの」として消されないように）。BGM は入れる側に無ければ残す
   const today=ssgWorkDay();
@@ -4102,7 +4105,7 @@ async function ssgSyncLoad(day, asDay, from){
   // キャンセルされていたら、この端末の内容は置き換えない（サーバーの作業はそのまま）
   if(ssgLoadCancelled){ ssgLoadingHide(); ssgSyncStatus(`☁ ${asDay||day} の読み込みを取りやめました。この端末の内容のまま続けます（サーバーの作業はそのまま。⚙設定の一覧から開けます）`); return; }
   ssgSyncNoticeHide();
-  await ssgApplyState({ ls, idb, baseDate:m.baseDate, step:m.step }, asDay ? { day:asDay, rev:0, parts:[], on:true, force:true } : { day, rev:m.rev, parts, baseDate:m.baseDate||'', on:true });
+  await ssgApplyState({ ls, idb, baseDate:m.baseDate, step:m.step, fromOther:!!from }, asDay ? { day:asDay, rev:0, parts:[], on:true, force:true } : { day, rev:m.rev, parts, baseDate:m.baseDate||'', on:true });
 }
 
 // 新しい日をこの端末で始めるとき、この端末に BGM が1曲も無ければ、サーバーの直近の日から BGM（曲・選択・動画の部品の BGM）を引き継ぐ
@@ -4258,7 +4261,7 @@ async function ssgSyncLoadGen(day, rev, from, label){
     for(const [name, rows] of Object.entries(m.idb||{})){ idb[name]=[]; for(const row of rows) idb[name].push({ key:row.key, value:ssgUnpack(JSON.parse(await get(row.part))) }); }
     if(ssgLoadCancelled){ ssgLoadingHide(); return; }
     ssgSyncNoticeHide();
-    await ssgApplyState({ ls, idb, baseDate:m.baseDate, step:m.step }, { day, rev:0, parts:[], on:true, force:true });
+    await ssgApplyState({ ls, idb, baseDate:m.baseDate, step:m.step, fromOther:!!from }, { day, rev:0, parts:[], on:true, force:true });
   }catch(e){ ssgLoadingHide(); ssgSyncStatus('☁ 読み込めませんでした：'+e.message, 'error'); }
 }
 // 基準日を変えて、実際に取得する日が変わったとき（2026-11-16 すみぽん「基準日を変えたら新規で始まるように。休場や時間外は加味し、

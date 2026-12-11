@@ -13,6 +13,8 @@ import { onRequest as fetchSourcesApi } from "../api/fetch-sources.js";
 import { putManifest } from "../api/state.js";
 import { onRequestPost as analyzeApi } from "../api/analyze.js";
 import { onRequestGet as indexHistoryApi } from "../api/index-history.js";
+import { scoped, ownerList } from "./store.js";
+import { BOT_ACCOUNTS } from "./acl.js";
 
 const PREFIX = "ssg_";
 const DBS = ["ssg-images", "kessan-viz-audio", "ssg-bgm"];
@@ -175,13 +177,27 @@ async function carrySettings(bucket, date, ls) {
   for (const id of SETTING_IDS) if (typeof pls[PREFIX + id] === "string" && !(PREFIX + id in ls)) ls[PREFIX + id] = pls[PREFIX + id];
 }
 
-// 読み替えの表を足し合わせる（同じ「元」は新しいほう）
-function mergeReadings(oldText, newText) {
-  const keyOf = (line) => { const p = core.ssgParseReadings(line).rules[0]; return p ? p.from.toLowerCase() : null; };
-  const newLines = String(newText || "").replace(/\r\n/g, "\n").split("\n").filter((l) => keyOf(l));
-  const newKeys = new Set(newLines.map(keyOf));
-  const kept = String(oldText || "").replace(/\r\n/g, "\n").split("\n").filter((l) => l.trim() && !newKeys.has(keyOf(l)));
-  return kept.concat(newLines).join("\n");
+const mergeReadings = core.ssgMergeReadings;   // 同じ「元」は新しいほう（assets/ssg-core.js）
+
+// 人が画面の ⚙設定 で選んで保存したもの（2026-12-11 すみぽん「API の完了のモデルが保存済みのモデルを見ていない」「API で読み方登録したのに登録されていない」）。
+// dot の保存（u/chatgpt-dot/）とは別のアカウントの保存にあるので、人のアカウントの中でいちばん新しく保存された日の ls から取る。見つからなければ null
+export async function humanSettings(env) {
+  if (!env || !env.STATE) return null;
+  let best = null;
+  for (const owner of await ownerList(env.STATE)) {
+    if (BOT_ACCOUNTS.includes(owner)) continue;
+    const b = scoped(env.STATE, owner);
+    const r = await b.list({ prefix: "m/" });
+    for (const o of r.objects || []) {
+      const d = (o.key.match(/^m\/(\d{4}-\d{2}-\d{2})\.json$/) || [])[1];
+      if (d && (!best || o.uploaded > best.uploaded)) best = { b, date: d, uploaded: o.uploaded };
+    }
+  }
+  if (!best) return null;
+  const { ls } = await readDay(best.b, best.date);
+  const out = {};
+  for (const id of SETTING_IDS) if (typeof ls[PREFIX + id] === "string") out[id] = ls[PREFIX + id];
+  return out;
 }
 
 async function callIndexHistory(ctx, until) {
@@ -222,6 +238,12 @@ export async function press(ctx, req) {
   const have = man ? Number(man.rev) || 0 : 0;
   if (Number(req.baseRev) !== have) throw new Stop(409, `版が変わっています（いま ${have}、送られたのは ${req.baseRev}）。上書きせずに止めました`, { conflict: true, rev: have });
   if (!man) await carrySettings(bucket, date, ls);
+  // 一言・まとめのモデルと読み替えの表は、人が画面で保存したものに合わせる（読み替えは人の表に dot の表の行を足す。同じ「元」は dot のほう）
+  const hs = await humanSettings(ctx.env).catch(() => null);
+  if (hs) {
+    for (const id of ["vidScreenModel", "autoModelOverride"]) if (id in hs) ls[PREFIX + id] = hs[id];
+    if ("autoReadings" in hs) ls[PREFIX + "autoReadings"] = mergeReadings(hs.autoReadings, ls[PREFIX + "autoReadings"] || "");
+  }
   const flow = flowOf(ls);
   const now = new Date(ctx.nowMs || Date.now()).toISOString();
   const text = typeof req.text === "string" ? req.text : "";
