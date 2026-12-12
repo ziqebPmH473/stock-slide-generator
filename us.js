@@ -553,10 +553,12 @@ const US_COLLECT_PROMPT = `{{date}}（米国東部時間）の米国株式市場
 
 １．市場全体のニュース（marketNews：3〜5本）
 ・{{date}}の米国株式市場全体に影響したニュース（経済指標、FRB・金利、政策、地政学、主要企業の動きなど）。
+・指数や個別株の値動きは書かず、ニュースの中身に字数を使う。指数の値動きのまとめ（「ダウが上昇」など）は載せない。
+・個別株の決算は載せない。ただし、複数の銘柄に影響した決算は載せてよい。
 ・{{prev}}の米国の取引終了（米国東部時間 16:00）から、{{date}}の取引終了（米国東部時間 16:00）までに出たものに限る。
 ・1社（または当事者の数社）だけの材料は、ここではなく「２．個別株の材料」に書く。
 ・他社・業界の出来事が複数の銘柄に波及した話は、ここに書く。
-・title は全角30文字以内、detail は全角90文字以内。source に出典の URL。
+・title は全角30文字以内、detail は全角90文字以内。date にそのニュースが出た日（米国東部時間、YYYY-MM-DD）。source に出典の URL。
 
 ２．個別株の材料（stockNews：最大5銘柄）
 ・【個別株ニュースの候補】の中から選ぶ（候補に無い銘柄は選ばない。候補はツールが時価総額と値動きで絞ってあり、決算一覧の銘柄は入っていない）。
@@ -568,7 +570,7 @@ const US_COLLECT_PROMPT = `{{date}}（米国東部時間）の米国株式市場
 ・候補の中では、値動きの大きい銘柄（±10%以上）を優先する。5銘柄に満たなければ、ある分だけでよい（候補が無い・材料が確認できない日は空 [] でよい）。
 ・「市場全体の調整」「理由は不明」などのあいまいな記載は禁止。
 ・「１．市場全体のニュース」と内容を重ねない。その銘柄自身の話は個別株の材料に、ほかの銘柄への波及は市場全体のニュースに書き分ける。
-・headline は全角20文字以内で、何があったか（材料）を書く。detail は全角40文字以内で、その材料の中身と、なぜ株価が動いたかを書く。source に出典の URL。
+・headline は全角20文字以内で、何があったか（材料）を書く。detail は全角40文字以内で、その材料の中身と、なぜ株価が動いたかを書く。date に材料が出た日（米国東部時間、YYYY-MM-DD）。source に出典の URL。
 
 ３．決算一覧の銘柄のコメントと見通し（earnings：【決算一覧に載せる銘柄】のすべて）
 ・載せる銘柄はツールが選んである。【決算一覧に載せる銘柄】のすべてについて、同じ順で書く（選び直さない・足さない・減らさない）。
@@ -593,8 +595,8 @@ const US_COLLECT_PROMPT = `{{date}}（米国東部時間）の米国株式市場
 
 【出力】次の形の JSON だけを出力してください。
 {
-  "marketNews": [ { "title": "", "detail": "", "source": "URL" } ],
-  "stockNews": [ { "symbol": "ティッカー", "nameJa": "", "headline": "", "detail": "", "source": "URL" } ],
+  "marketNews": [ { "title": "", "detail": "", "date": "YYYY-MM-DD", "source": "URL" } ],
+  "stockNews": [ { "symbol": "ティッカー", "nameJa": "", "headline": "", "detail": "", "date": "YYYY-MM-DD", "source": "URL" } ],
   "earnings": [ { "symbol": "ティッカー", "nameJa": "", "comment": "", "guidancePeriod": "次の四半期|通期", "guidanceMetric": "売上|EPS", "guidanceValue": null, "guidanceConsensus": null, "guidanceSource": "URL", "epsActual": null, "revenueActual": null, "epsBasis": "調整後|GAAP", "actualSource": "URL" } ]
 }
 
@@ -635,7 +637,7 @@ function usRenderReport(){
   const p = US.parsed;
   if(!p){ el.innerHTML = '<div class="us-err">❌ JSON として読めません。AI の回答の JSON 部分をそのまま貼ってください。</div>'; return; }
   const link = (u) => /^https?:\/\//.test(String(u || '')) ? ` <a href="${autoEsc(u)}" target="_blank" rel="noopener" class="mut">出典</a>` : '';
-  const mn = p.marketNews.map(n => `<li><b>${autoEsc(n.title)}</b>${link(n.source)}<br><span class="mut">${autoEsc(n.detail)}</span></li>`).join('');
+  const mn = p.marketNews.map(n => `<li><b>${autoEsc(n.title)}</b>${n.date ? ` <span class="mut">${autoEsc(n.date)}</span>` : ''}${link(n.source)}<br><span class="mut">${autoEsc(n.detail)}</span></li>`).join('');
   const rows = usPickedEarn();
   const ai = rows.filter(r => r.aiFilled.length);
   const miss = rows.filter(r => r.eps.actual === null && r.revenue.actual === null);
@@ -678,7 +680,7 @@ function usStockRowHtml(it, i, n){
   return `<tr><td class="num">${i + 1}</td>
     <td><b>${autoEsc(it.name)}</b><br><span class="mut">${autoEsc(it.symbol)}</span></td>
     <td class="num ${usCls(it.pct)}">${usPct(it.pct)}${it.after ? '<br><span class="mut">（アフター）</span>' : ''}</td>
-    <td><b>${autoEsc(it.headline)}</b>${src}<br><span class="mut">${autoEsc(it.detail)}</span></td></tr>`;
+    <td><b>${autoEsc(it.headline)}</b>${n && n.date ? ` <span class="mut">${autoEsc(n.date)}</span>` : ''}${src}<br><span class="mut">${autoEsc(it.detail)}</span></td></tr>`;
 }
 // ②に出す、動画に使う決算銘柄の1行。変動率は動画と同じく1つ（当日の引け後に出した銘柄は時間外＝アフター）
 function usEarnRowHtml(r){
