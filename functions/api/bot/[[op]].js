@@ -13,6 +13,7 @@
  *                                        プロンプトの組み立ては画面と同じ assets/ssg-core.js。権限（管理画面の「使う」・上限）はボタンの名前で効く。
  *                                        button が「米国版 」で始まるものは米国版（2026-12-12）：date は米国の対象日（取引が終わっている直近の米国の取引日）、
  *                                        処理は functions/_shared/bot-ops-us.js、組み立ては assets/us-core.js、保存は dot の us/<日付>/state.json。
+ *                                        「米国版 ① データ取得」は fx・btc（"close"＝米国の取引終了時点（省略時）／"latest"＝取った時点の最新）でドル円・ビットコインの値を選べる。
  *   GET  /api/bot/us-day[?date=D]      … 米国版の dot の保存の D の様子（date が無ければ直近の米国の取引日。版 rev・進み具合・場面ごとの台本）
  *
  * ・認証は functions/_shared/bot.js（Access のサービストークン）。人のログインでは使えない。
@@ -182,7 +183,7 @@ export async function onRequest(context) {
       if (!Number.isInteger(b.baseRev) || b.baseRev < 0) return done({ ok: false, error: "baseRev（直前に見た版）を付けてください" }, 400);
       if (!REQ_RE.test(reqId)) return done({ ok: false, error: "requestId（英数字・-_ の 8〜64 字）を付けてください" }, 400);
       // 同じ印のやり直しは押し直さず、前の結果（プロンプトも）を返す（二重の生成・書き込みを防ぐ）
-      const sig = await hex(JSON.stringify([b.button, b.group || "", b.text || "", b.noIssues === true, b.baseRev].concat(b.image ? [await hex(String(b.image)), b.imageName || ""] : [])));
+      const sig = await hex(JSON.stringify([b.button, b.group || "", b.text || "", b.noIssues === true, b.baseRev].concat(b.image ? [await hex(String(b.image)), b.imageName || ""] : []).concat(b.fx || b.btc ? [b.fx || "", b.btc || ""] : [])));
       const reqKey = `bot/req/${date}/${reqId}.json`;
       const prev = await env.STATE.get(reqKey);
       if (prev) {
@@ -194,7 +195,7 @@ export async function onRequest(context) {
       try {
         const dev = env.BOT_DEV_LOCAL === "1" && auth.client === "local-dev";
         r = us
-          ? await usPress({ env, origin: url.origin, bucket, date, dev }, { button: b.button, text: b.text, noIssues: b.noIssues, baseRev: b.baseRev })
+          ? await usPress({ env, origin: url.origin, bucket, date, dev }, { button: b.button, text: b.text, noIssues: b.noIssues, baseRev: b.baseRev, fx: b.fx, btc: b.btc })
           : await pressButton({ env, origin: url.origin, bucket, date, today: dev ? date : today }, { button: b.button, group: b.group, text: b.text, noIssues: b.noIssues, baseRev: b.baseRev, image: b.image, imageName: b.imageName });
       } catch (e) {
         if (e instanceof Stop) return done(Object.assign({ ok: false, error: e.message }, e.extra), e.status);

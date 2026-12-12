@@ -197,6 +197,8 @@ async function usSwitchDay(nd, od){
 }
 
 // ---------- ① 取得 ----------
+// ドル円・ビットコインを「取った時点の最新の値」にするか（データ取得の横の選択。初期値は米国の取引終了の時点。2026-12-12 すみぽん）
+function usLatestKeys(s){ s = s || usSettings(); return [s.fxBasis === 'latest' && 'usdjpy', s.btcBasis === 'latest' && 'btc'].filter(Boolean); }
 // 取得の前に確かめること（2026-11-16）：
 // ・対象日（欄が空なら直近の日。休場日を入れたらその前の取引日）をサーバーに聞いてから、その日を指定して取る
 // ・対象日が直近の日と違うときは確かめる（値上がり・値下がりの一覧と時間外の値動きは、今の値しか取れないため）。閉じた・キャンセルなら取らない
@@ -230,7 +232,7 @@ async function usFetch(btn){
     const get = async (o) => { const r = await fetch('/api/us-sources?' + q(o), { cache: 'no-store' }); const j = await r.json().catch(() => ({ ok: false, error: `HTTP ${r.status}` })); if(!r.ok && !j.error) j.error = `HTTP ${r.status}`; return j; };
     const calP = usFetchCalendar();   // 休みのカレンダー（確定／取引中の判定に使う）
     const [m, e, v] = await Promise.all([
-      get({ part: 'markets' }),
+      get({ part: 'markets', latest: usLatestKeys(s).join(',') }),
       get({ part: 'earnings', must, mcap: s.mcap, max: s.max, eu: s.eu, ed: s.ed, su: s.su, sd: s.sd }),
       get({ part: 'movers', mcap: s.moversCap }),
     ]);
@@ -279,7 +281,7 @@ function usRenderMarkets(){
     }
     for(const r of m.markets.filter(x => sc === 3 ? (x.scene === 3 || x.scene === 4) : x.scene === sc)){
       const chg = r.key === 'us10y' && r.changeBp !== undefined ? `${usSign(r.changeBp, 1)}bp` : usSign(r.change);
-      rows.push(`<tr><td>${autoEsc(r.name)}</td><td class="num">${r.error ? '－' : usFmt(r.value, r.key === 'usdjpy' || r.key === 'us10y' ? 3 : 2)}${r.unit === '%' ? '%' : ''}</td><td class="num ${usCls(r.pct)}">${r.error ? autoEsc(r.error) : chg + '（' + usPct(r.pct) + '）'}</td><td class="mut">${r.error ? '' : (usFixed(r.key) ? '確定・' : '取引中・')}${autoEsc(r.source || '')}${r.note ? '・' + autoEsc(r.note) : ''}</td></tr>`);
+      rows.push(`<tr><td>${autoEsc(r.name)}</td><td class="num">${r.error ? '－' : usFmt(r.value, r.key === 'usdjpy' || r.key === 'us10y' ? 3 : 2)}${r.unit === '%' ? '%' : ''}</td><td class="num ${usCls(r.pct)}">${r.error ? autoEsc(r.error) : chg + '（' + usPct(r.pct) + '）'}</td><td class="mut">${r.error ? '' : (usFixed(r.key) ? '確定・' : '取引中・')}${r.asOf === 'latest' ? `最新（日本時間 ${autoEsc(r.time || '')}）・` : r.asOf === 'close' && r.prevTime ? '米国の取引終了時点・' : ''}${autoEsc(r.source || '')}${r.note ? '・' + autoEsc(r.note) : ''}</td></tr>`);
     }
   }
   const c = US.cal;

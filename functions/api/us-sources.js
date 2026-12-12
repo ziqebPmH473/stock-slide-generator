@@ -93,6 +93,34 @@ function decideTargetDate(spx, wanted) {
   return { target: dates[i], prev: dates[i - 1] || null, inSession };
 }
 
+// ---------- Yahoo の5分足（2026-12-12 すみぽん「取得時間を合わせる」）----------
+// ドル円・金・ビットコイン・原油は、日足の区切りが米国の取引終了と違う（ビットコイン・ドル円は世界標準時の0時）ので、
+// 5分足から「米国の取引終了（ニューヨーク 16:00）の時点の値」を取り、前の取引日の同じ時刻と比べる。
+// ビットコイン・ドル円は、データ取得のときに「取った時点の最新の値」も選べる（latest=usdjpy,btc。比べるのは同じく前の取引日の 16:00）
+export const INTRA_KEYS = ["usdjpy", "gold", "btc", "wti"];
+export const LATEST_OK = ["usdjpy", "btc"];
+// その日のニューヨーク 16:00 の秒（夏時間は 20:00 UTC、冬は 21:00 UTC）
+function nyCloseSec(date) {
+  for (const h of [20, 21]) {
+    const sec = Date.parse(`${date}T${h}:00:00Z`) / 1000;
+    if (+new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", hour: "numeric", hourCycle: "h23" }).format(new Date(sec * 1000)) === 16) return sec;
+  }
+  return Date.parse(`${date}T21:00:00Z`) / 1000;
+}
+async function yahooIntraday(symbol, fromSec, toSec) {
+  const d = await getJson(`${YH}/v8/finance/chart/${encodeURIComponent(symbol)}?period1=${Math.floor(fromSec)}&period2=${Math.floor(toSec)}&interval=5m`);
+  const r = d && d.chart && d.chart.result && d.chart.result[0];
+  if (!r || !r.timestamp) throw new Error(`Yahoo に ${symbol} の5分足がありません`);
+  const q = r.indicators.quote[0];
+  return r.timestamp.map((t, i) => ({ t, close: num(q.close[i]) })).filter((b) => b.close !== null);
+}
+// その時刻の値＝その時刻までに終わった最後の5分足の終値。2時間より前の足しか無ければ使わない
+function valueAt(bars, sec) {
+  let b = null;
+  for (const x of bars) if (x.t + 300 <= sec) b = x;
+  return b && sec - (b.t + 300) <= 7200 ? b : null;
+}
+
 // 日足から対象日の値と前日比
 function pickDay(bars, target) {
   let i = -1;
@@ -123,7 +151,7 @@ const NK_QUOTE = {
 const nkNum = (s) => { const m = String(s || "").replace(/,/g, "").match(/^[+-]?\d+(\.\d+)?/); return m ? num(m[0]) : null; };
 
 // ---------- part=markets ----------
-async function partMarkets(wanted, months) {
+async function partMarkets(wanted, months, latestKeys = []) {
   const errors = [];
   const nkPairs = [["indexes", "NK225"], ["commodities_futures", "JNICN"], ...MARKETS.filter((m) => m.nk).map((m) => m.nk)];
   const [daily, nk, cme] = await Promise.all([
@@ -152,6 +180,8 @@ async function partMarkets(wanted, months) {
         Object.assign(row, { source: "Yahoo", date: p.date, value: round(p.value, 4), change: round(p.change, 4), pct: round(p.pct, 2) });
         if (m.key === "us10y") row.changeBp = round(p.change * 100, 1);   // 金利は bp でも出す
         if (p.date !== td.target) row.note = `${td.target} の値が無いので ${p.date} の値`;
+        // 米国の指数・米10年債の日足の終値は、米国の取引終了の値（ドル円・金・ビットコイン・原油は下で5分足に置き換える）
+        else if (!INTRA_KEYS.includes(m.key)) row.asOf = "close";
         if (m.chart) row.history = d.bars.filter((b) => b.date >= sinceStr && b.date <= td.target).map((b) => ({ date: b.date, close: round(b.close, 2) }));
         return row;
       }
@@ -167,6 +197,25 @@ async function partMarkets(wanted, months) {
     }
     return row;
   });
+
+  // ドル円・金・ビットコイン・原油：5分足で米国の取引終了の時点（または最新）の値にそろえる。取れなければ日足のまま（asOf なし）
+  const closeT = nyCloseSec(td.target), prevT = td.prev ? nyCloseSec(td.prev) : null;
+  const nowSec = Date.now() / 1000;
+  if (prevT) {
+    const intra = await Promise.all(INTRA_KEYS.map((k) => yahooIntraday(MARKETS.find((m) => m.key === k).symbol, prevT - 3 * 3600, Math.min(nowSec, closeT + 2 * 86400) + 600).catch((e) => ({ error: errMsg(e) }))));
+    INTRA_KEYS.forEach((k, i) => {
+      const row = markets.find((r) => r.key === k), bars = intra[i];
+      const latest = LATEST_OK.includes(k) && latestKeys.includes(k);
+      const cur = bars.error ? null : latest ? bars[bars.length - 1] : valueAt(bars, closeT);
+      const base = bars.error ? null : valueAt(bars, prevT);
+      if (!cur || !base) { errors.push(`${row.name}：5分足が取れず日足の値です（${bars.error || "その時刻の値がありません"}）`); return; }
+      const at = latest ? Math.min(nowSec, cur.t + 300) : closeT;
+      for (const x of ["error", "note", "time"]) delete row[x];
+      Object.assign(row, { source: "Yahoo", date: td.target, value: round(cur.close, 4), change: round(cur.close - base.close, 4), pct: round((cur.close / base.close - 1) * 100, 2),
+        asOf: latest ? "latest" : "close", time: jstLabel(at), prevTime: jstLabel(prevT) });
+    });
+    for (const k of INTRA_KEYS) { const row = markets.find((r) => r.key === k); if (row.asOf) for (let j = errors.length - 1; j >= 0; j--) if (errors[j].startsWith(row.name + "：") && !/5分足/.test(errors[j])) errors.splice(j, 1); }
+  }
 
   // 日経先物：大阪の夜間を主に、取れなければ CME
   let futures = null;
@@ -425,7 +474,7 @@ export async function onRequestGet({ request, env }) {
     if (part === "target") return json({ ...out, ok: true });
 
     const jobs = {};
-    if (part === "all" || part === "markets") jobs.markets = partMarkets(td.target, Math.min(12, Math.max(1, fnum("months", 3))));
+    if (part === "all" || part === "markets") jobs.markets = partMarkets(td.target, Math.min(12, Math.max(1, fnum("months", 3))), (sp.get("latest") || "").split(",").filter((k) => LATEST_OK.includes(k)));
     if (part === "all" || part === "earnings") {
       const must = (sp.get("must") || "").split(/[,\s]+/).map((s) => s.trim().toUpperCase()).filter(Boolean);
       const th = { eu: fnum("eu", DEFAULT_TH.eu), ed: fnum("ed", DEFAULT_TH.ed), su: fnum("su", DEFAULT_TH.su), sd: fnum("sd", DEFAULT_TH.sd), small: fnum("small", DEFAULT_TH.small) };

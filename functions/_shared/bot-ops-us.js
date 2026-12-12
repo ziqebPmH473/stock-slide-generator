@@ -107,7 +107,8 @@ export function usScenesOf(video) {
   return Object.keys(SCENE_NAMES).filter((k) => n[k]).map((k) => ({ scene: SCENE_NAMES[k], text: n[k].text }));
 }
 
-// ボタンを1つ押す。ctx = { env, origin, bucket, date, nowMs, dev }、req = { button, text, noIssues, baseRev }。戻り値 { status, body }
+// ボタンを1つ押す。ctx = { env, origin, bucket, date, nowMs, dev }、req = { button, text, noIssues, baseRev, fx, btc }。戻り値 { status, body }
+// fx・btc は「米国版 ① データ取得」だけ：ドル円・ビットコインを "close"（米国の取引終了時点。省略時）か "latest"（取った時点の最新）
 export async function usPress(ctx, req) {
   const { bucket, date } = ctx;
   const cur = await readUsDay(bucket, date);
@@ -142,11 +143,14 @@ export async function usPress(ctx, req) {
       const tg = await apiJson(usSourcesApi, ctx, `/api/us-sources?part=target&date=${date}`);
       if (!tg.targetDate) throw new Stop(502, tg.error || "対象日を確かめられませんでした");
       if (tg.targetDate !== date || (tg.latestDate || tg.targetDate) !== date) throw new Stop(409, `取れる対象日は ${tg.latestDate || tg.targetDate} で、${date} ではありません（取得しません）`, { targetDate: tg.targetDate, latestDate: tg.latestDate });
-      const s = Object.assign({}, C.US_DEFAULT_SET);
+      // ドル円・ビットコインの値（2026-12-12 すみぽん「dot の API では引数で」）：fx・btc に "close"（米国の取引終了時点。初期値）か "latest"（取った時点の最新）
+      for (const k of ["fx", "btc"]) if (req[k] !== undefined && !["close", "latest"].includes(req[k])) throw new Stop(400, `${k} は "close"（米国の取引終了時点）か "latest"（取った時点の最新）です`);
+      const s = Object.assign({}, C.US_DEFAULT_SET, { fxBasis: req.fx || "close", btcBasis: req.btc || "close" });
+      const latest = [s.fxBasis === "latest" && "usdjpy", s.btcBasis === "latest" && "btc"].filter(Boolean);
       const must = String(s.must || "").split(/[\s,、]+/).filter(Boolean).join(",");
       const q = (o) => new URLSearchParams(Object.assign({ date }, o)).toString();
       const [m, e, v] = await Promise.all([
-        apiJson(usSourcesApi, ctx, "/api/us-sources?" + q({ part: "markets" })),
+        apiJson(usSourcesApi, ctx, "/api/us-sources?" + q({ part: "markets", latest: latest.join(",") })),
         apiJson(usSourcesApi, ctx, "/api/us-sources?" + q({ part: "earnings", must, mcap: s.mcap, max: s.max, eu: s.eu, ed: s.ed, su: s.su, sd: s.sd })),
         apiJson(usSourcesApi, ctx, "/api/us-sources?" + q({ part: "movers", mcap: s.moversCap })),
       ]);
@@ -174,7 +178,8 @@ export async function usPress(ctx, req) {
       const fut = d.markets && d.markets.nikkeiFutures;
       out = {
         targetDate: date, prevDate: d.prevDate, fetchedAt: now, warnings,
-        markets: ((d.markets || {}).markets || []).map((r) => ({ name: r.name, value: r.value, pct: r.pct, fixed: C.usFixed(r.key), error: r.error || undefined })),
+        basis: { fx: s.fxBasis, btc: s.btcBasis },
+        markets: ((d.markets || {}).markets || []).map((r) => ({ name: r.name, value: r.value, pct: r.pct, fixed: C.usFixed(r.key), asOf: r.asOf || undefined, time: r.time || undefined, error: r.error || undefined })),
         futures: fut ? { source: fut.source, value: fut.value, change: C.usFut(fut).chg, pct: C.usFut(fut).pct, base: C.usFut(fut).base, baseLabel: C.usFut(fut).label, time: fut.time, fixed: C.usFixed("futures") } : null,
         earnings: C.usPickedEarn().map((r) => ({ symbol: r.symbol, name: r.nameJa || r.name, timing: C.usHourJa(r), dayPct: r.dayPct, afterPct: r.afterPct })),
         newsCandidates: C.usNewsCandidates().map((x) => ({ symbol: x.symbol, name: C.usJa(x.symbol, x.name), pct: x.pct, after: x.after })),

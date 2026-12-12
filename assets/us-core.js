@@ -28,6 +28,9 @@ const US_DEFAULT_SET = {
   newsMove: 5,     // 個別株ニュース：候補にする値動きの下限（±％）
   eu: 3, ed: -1, su: 1, sd: -0.5,   // 天気の幅（％）：EPS の晴れ／雨、売上の晴れ／雨（たたき台）
   hashtags: '#米国株',
+  // ドル円・ビットコインの値（2026-12-12 すみぽん）：close＝米国の取引終了（ニューヨーク 16:00）の時点、latest＝データを取った時点の最新。
+  // どちらも前の取引日の 16:00 と比べる。金・原油はいつも close（データ取得の横で選ぶ）
+  fxBasis: 'close', btcBasis: 'close',
 };
 // 場面と台本の区切り（2026-12-12 すみぽん）：日経平均先物は「その他の株価指数」へ移し、ドル円・金利・資産は「為替・国債・コモディティ」にまとめた
 const US_TAG_OTHERS = 'その他の株価指数';
@@ -167,6 +170,8 @@ function usMaxEarn(){ return Math.max(1, Math.min(US_EARN_PER_PAGE * 2, Math.rou
 //   ドル円 … 週末（ニューヨークの金曜 17:00〜日曜 17:00）と、元日・クリスマス（1/1・12/25）は確定。米国の休場日でも為替は動くので取引中
 //   ビットコイン … 週末も休日も動くので、いつでも取引中
 //   時間外の株価 … 取った時点の値。米国の20時（日本時間 朝9時か10時）まで動くので取引中
+// 2026-12-12 から：ドル円・金・ビットコイン・原油は5分足で米国の取引終了（ニューヨーク 16:00）の時点の値にそろえるので確定（asOf: 'close'）。
+//   下の時刻の決まりを使うのは、ドル円・ビットコインで「取った時点の最新」を選んだとき（asOf: 'latest'）と、5分足が取れず日足のときだけ
 // 休みの日は /api/market-calendar（サーバーに保管したカレンダー。US.cal）で見る。カレンダーが無いときは土日だけで判定する
 function usDow(isoDate){ return new Date(isoDate + 'T12:00:00Z').getUTCDay(); }
 function usAddDays(isoDate, n){ return new Date(Date.parse(isoDate + 'T12:00:00Z') + n * 864e5).toISOString().slice(0, 10); }
@@ -189,6 +194,9 @@ function usNyDay(d){
 }
 function usFixed(key, at){
   if(['dji', 'spx', 'ixic', 'sox', 'rut', 'vix'].includes(key)) return true;
+  // 米国の取引終了の時点の値（5分足・日足の終値）は、いつ見ても変わらないので確定（2026-12-12）。最新の値・日足の予備は下の決まり
+  const row = (((US.data || {}).markets || {}).markets || []).find(r => r.key === key);
+  if(row && row.asOf === 'close') return true;
   if(key === 'btc') return false;
   const when = at || (US.data && US.data.fetchedAt) || Date.now();
   if(key === 'futures'){
@@ -223,7 +231,7 @@ function usDataText(opt = {}){
       const chg = r.key === 'us10y' ? `${usSign(r.changeBp, 1)}bp（${usPct(r.pct)}）` : `${usSign(r.change)}（${usPct(r.pct)}）`;
       // 台本用（withAi）には、数字を読んでよいか（確定／取引中）の印を付ける
       const mark = opt.withAi ? (usFixed(r.key) ? '【確定】' : '【取引中】') : '';
-      L.push(`${r.name}：${usFmt(r.value, r.key === 'us10y' ? 3 : 2)}${r.key === 'us10y' ? '%' : ''} ${chg}${r.source === '日経' ? `（${r.time}時点）` : ''}${mark}`);
+      L.push(`${r.name}：${usFmt(r.value, r.key === 'us10y' ? 3 : 2)}${r.key === 'us10y' ? '%' : ''} ${chg}${r.source === '日経' ? `（${r.time}時点）` : ''}${!opt.withAi && r.asOf === 'latest' ? `（日本時間 ${r.time} 時点の最新の値。前日比は前の取引日の米国の取引終了時点と比べた値）` : ''}${!opt.withAi && r.asOf === 'close' && r.prevTime ? '（米国の取引終了時点の値。前日比は前の取引日の同じ時刻と比べた値）' : ''}${mark}`);
     }
     const f = m.nikkeiFutures;
     if(f) L.push(`日経平均先物（${f.source}）：${usFmt(f.value, 0)}円${opt.withAi ? '' : `（${f.time}時点）`}。${usFut(f).label} ${usFmt(usFut(f).base, 0)}円より ${usSign(usFut(f).chg, 0)}円（${usPct(usFut(f).pct)}）${opt.withAi ? (usFixed('futures') ? '【確定】' : '【取引中】') : ''}`);
@@ -382,8 +390,8 @@ function usScriptPrompt(){
 ・時刻は台本に入れないでください（「日本時間8時55分時点」「午前7時時点」などは言わない。時刻は動画の画面に出します）。時間外の値動きは「時間外では4％高」のように、時刻を付けずに言ってください。
 【数字の読み方】
 ・資料の各行の末尾に【確定】か【取引中】を付けてあります。
-・【確定】（取引が終わっていて、動画を見るときも変わらない値。米国の指数など）は、終値や値幅などの数字を読んでかまいません。
-・【取引中】（動画を見るときには動いている可能性がある値。為替・金利・金・原油・ビットコイン・時間外の株価など）は、細かい数字（価格・値幅・bp）は読まず、「大きく上がった」「下げた」などの方向と大きさだけにしてください。前日比の％は言ってかまいません。
+・【確定】（決まった時点の値で、動画を見るときも変わらない値。米国の指数の終値や、米国の取引終了時点の為替・金・原油・ビットコインなど）は、終値や値幅などの数字を読んでかまいません。
+・【取引中】（取った時点の値で、動画を見るときには動いている可能性がある値。時間外の株価や、取った時点の最新の値など）は、細かい数字（価格・値幅・bp）は読まず、「大きく上がった」「下げた」などの方向と大きさだけにしてください。前日比の％は言ってかまいません。
 ${C.VoiceNote_Principle || ''}${C.VoiceNote_Basic || ''}${C.VoiceNote_tatoe || ''}
 【出力の形】
 ・動画の場面に合わせるため、台本の各部分の前に、次のうち当てはまる区切りを1行で書いてください。この行は読み上げません。
@@ -565,7 +573,7 @@ function usTseData(){
   return {
     market: 'us', brand: '米国マーケット振り返り', date: v.date, headline: '',
     // 時刻は台本で読まず、画面の下の注記に出す（2026-11-14 すみぽん）
-    notes: { usOthers: futures.length && f.time ? `日経平均先物は日本時間 ${f.time} 時点` : '', usAssets: `日本時間 ${usFetchedJst()} 時点`, usStocks: after && s.stocks.items.some(i => i.after) ? `時間外の値動きは日本時間 ${after} 時点` : '' },
+    notes: { usOthers: futures.length && f.time ? `日経平均先物は日本時間 ${f.time} 時点` : '', usAssets: usAssetsNote(), usStocks: after && s.stocks.items.some(i => i.after) ? `時間外の値動きは日本時間 ${after} 時点` : '' },
     charts: s.indices.items.map(chart), others: [],
     contrib: { plus: [], minus: [] }, sectors: { up: [], down: [] }, rise: [], fall: [], trading: [],
     news: s.news.items.map(n => ({ title: n.title, body: n.detail })), news_image: null, summary: null, thumbnail: null,
@@ -576,6 +584,22 @@ function usTseData(){
       afterAsOf: after,
     },
   };
+}
+
+// 「為替・国債・コモディティ」の画面の下の注記（2026-12-12）：米国の取引終了の時点にそろえた値と、最新の値・日足の予備の時刻
+function usAssetsNote(){
+  const ms = ((US.data && US.data.markets && US.data.markets.markets) || []).filter(r => ['usdjpy', 'us10y', 'gold', 'btc', 'wti'].includes(r.key) && !r.error);
+  if(!ms.length) return '';
+  const hm = (t) => String(t || '').split(' ').pop();
+  const close = ms.filter(r => r.asOf === 'close'), latest = ms.filter(r => r.asOf === 'latest'), other = ms.filter(r => !r.asOf);
+  if(!close.length && !latest.length) return `日本時間 ${usFetchedJst()} 時点`;   // 前の取り方の取得データ（そろえる前）
+  const closeAt = (close.find(r => r.time) || {}).time;
+  const parts = [];
+  if(latest.length) parts.push(`${latest.map(r => r.name).join('・')}は日本時間 ${hm(latest[0].time)} 時点`);
+  if(other.length) parts.push(`${other.map(r => r.name).join('・')}は日本時間 ${usFetchedJst()} 時点`);
+  if(!close.length) return parts.join('、');
+  const c = `米国の取引終了時点${closeAt ? `（日本時間 ${hm(closeAt)}）` : ''}`;
+  return parts.length ? `${parts.join('、')}、ほかは${c}` : c;
 }
 
 // 画面の文（冒頭の一言・まとめ）。東証版の VID_SCREEN_PROMPT と同じ決まり（銘柄の添え物は無し）
@@ -656,7 +680,7 @@ function usApplyScreen(cur, sc){
   return cur;
 }
 
-const api = { US_DEFAULT_SET, US_TAG_OTHERS, US_TAG_ASSETS, US_SCRIPT_TAGS, US_TAG_ALIAS, US_TAG_RE, US_SCENE_LABEL, US_EARN_PER_PAGE, usFut, usN, usFmt, usPct, usSign, usCls, usRev, usCap, usDateJa, US_W_ICON, usW, US_TIMING, usHourJa, usJa, usWeather, usSaneActual, usEarnRows, usPickedEarn, usEarnMove, usEarnRank, usNewsCandidates, usMaxEarn, usDow, usAddDays, usLocal, usOsakaDay, usNyDay, usFixed, usFetchedJst, usDataText, US_COLLECT_PROMPT, usParseReport, usStockItems, usReportText, usResources, usScriptPrompt, US_SNS_PROMPT, usStripBlank, usFixedTags, usScriptBody, usScriptChars, usScriptSections, usVideoData, US_NAR_MAP, US_READINGS, usReading, usNarration, usOrderByMention, usTseData, US_SCREEN_PROMPT, usSummaryFallback, usCollectPrompt, usFactCheckPrompt, usSnsFromAnswer, usScreenResources, usParseScreenText, usVidNext, usApplyScreen };
+const api = { usAssetsNote, US_DEFAULT_SET, US_TAG_OTHERS, US_TAG_ASSETS, US_SCRIPT_TAGS, US_TAG_ALIAS, US_TAG_RE, US_SCENE_LABEL, US_EARN_PER_PAGE, usFut, usN, usFmt, usPct, usSign, usCls, usRev, usCap, usDateJa, US_W_ICON, usW, US_TIMING, usHourJa, usJa, usWeather, usSaneActual, usEarnRows, usPickedEarn, usEarnMove, usEarnRank, usNewsCandidates, usMaxEarn, usDow, usAddDays, usLocal, usOsakaDay, usNyDay, usFixed, usFetchedJst, usDataText, US_COLLECT_PROMPT, usParseReport, usStockItems, usReportText, usResources, usScriptPrompt, US_SNS_PROMPT, usStripBlank, usFixedTags, usScriptBody, usScriptChars, usScriptSections, usVideoData, US_NAR_MAP, US_READINGS, usReading, usNarration, usOrderByMention, usTseData, US_SCREEN_PROMPT, usSummaryFallback, usCollectPrompt, usFactCheckPrompt, usSnsFromAnswer, usScreenResources, usParseScreenText, usVidNext, usApplyScreen };
 const out = {};
 for(const [k, v] of Object.entries(api)) out[k] = typeof v === 'function' ? function(){ US = E.state(); US_NAMES = E.names() || {}; return v.apply(this, arguments); } : v;
 return out;

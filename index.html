@@ -1197,6 +1197,13 @@ Appier G|4180|818|+96|+13.30%
       <button class="btn-sm" data-btn="米国版 ① データ取得" onclick="usFetch(this)">🔄 データ取得</button>
       <span id="usDateInfo" class="mut"></span>
     </div>
+    <div class="auto-row" title="ドル円・ビットコインは24時間動くので、どの時点の値を出すかを選びます。前日比はどちらも、前の取引日の米国の取引終了時点と比べます。金・原油・米10年債は、いつも米国の取引終了時点の値です">
+      <label>ドル円</label>
+      <select id="usSet_fxBasis" onchange="usSaveSettings()"><option value="close">米国の取引終了時点（確定）</option><option value="latest">取った時点の最新</option></select>
+      <label>ビットコイン</label>
+      <select id="usSet_btcBasis" onchange="usSaveSettings()"><option value="close">米国の取引終了時点（確定）</option><option value="latest">取った時点の最新</option></select>
+      <span class="mut">（変えたらデータ取得をやり直してください）</span>
+    </div>
     <div id="usDateWarn" style="display:none;white-space:pre-line;font-size:12px;color:#fbbf24;margin:2px 0 4px;"></div>
     <div id="usFetchStatus" class="mut"></div>
     <details open style="margin-top:8px;"><summary class="us-sum">指数・為替・金利・商品（場面1〜4）</summary><div id="usMarkets"></div></details>
