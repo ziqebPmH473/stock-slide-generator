@@ -23,10 +23,14 @@ const US_DEFAULT_SET = {
   eu: 3, ed: -1, su: 1, sd: -0.5,   // 天気の幅（％）：EPS の晴れ／雨、売上の晴れ／雨（たたき台）
   hashtags: '#米国株',
 };
-// 日本への影響と金利・資産は1つの場面・1つの区切りにまとめた（2026-11-14 すみぽん）
-const US_TAG_ASSETS = '日本への影響・金利・資産';
-const US_SCRIPT_TAGS = ['オープニング', '米国指数', 'その他の指数', US_TAG_ASSETS, 'ニュース', '個別株', '決算', 'まとめ'];
-const US_SCENE_LABEL = { 1: '米国3指数', 2: '米国その他の指数', 3: '日本への影響', 4: '金利・資産' };
+// 場面と台本の区切り（2026-12-12 すみぽん）：日経平均先物は「その他の株価指数」へ移し、ドル円・金利・資産は「その他の値動き」にまとめた
+const US_TAG_OTHERS = 'その他の株価指数';
+const US_TAG_ASSETS = 'その他の値動き';
+const US_SCRIPT_TAGS = ['オープニング', '米国指数', US_TAG_OTHERS, US_TAG_ASSETS, 'ニュース', '個別株', '決算', 'まとめ'];
+// 前の区切りの名前（保存してある台本を読めるように）
+const US_TAG_ALIAS = { 'その他の指数': US_TAG_OTHERS, '日本への影響・金利・資産': US_TAG_ASSETS };
+const US_TAG_RE = () => new RegExp('^\\s*[\\[［【]\\s*(' + US_SCRIPT_TAGS.concat(Object.keys(US_TAG_ALIAS)).join('|') + ')\\s*[\\]］】]\\s*$');
+const US_SCENE_LABEL = { 1: '米国3指数', 2: US_TAG_OTHERS, 3: US_TAG_ASSETS };
 const US_EARN_PER_PAGE = 8;
 
 let US = { data: null, report: '', parsed: null, script: '', snsThumb: '', snsX: '', step: '1' };
@@ -326,13 +330,13 @@ function usRenderMarkets(){
   const m = US.data && US.data.markets;
   if(!m || !m.markets){ el.innerHTML = ''; return; }
   const rows = [];
-  for(const sc of [1, 2, 3, 4]){
+  for(const sc of [1, 2, 3]){
     rows.push(`<tr><th colspan="4" class="us-sec">${sc}. ${US_SCENE_LABEL[sc]}</th></tr>`);
-    if(sc === 3 && m.nikkeiFutures){
+    if(sc === 2 && m.nikkeiFutures){
       const f = m.nikkeiFutures;
       rows.push(`<tr><td>日経先物（${autoEsc(f.source)}）</td><td class="num">${usFmt(f.value, 0)}</td><td class="num ${usCls(f.vsNk225)}">日経平均比 ${usSign(f.vsNk225, 0)}</td><td class="mut">${usFixed('futures') ? '確定' : '取引中'}・${autoEsc(f.time || '')}${f.note ? '・' + autoEsc(f.note) : ''}</td></tr>`);
     }
-    for(const r of m.markets.filter(x => x.scene === sc)){
+    for(const r of m.markets.filter(x => sc === 3 ? (x.scene === 3 || x.scene === 4) : x.scene === sc)){
       const chg = r.key === 'us10y' && r.changeBp !== undefined ? `${usSign(r.changeBp, 1)}bp` : usSign(r.change);
       rows.push(`<tr><td>${autoEsc(r.name)}</td><td class="num">${r.error ? '－' : usFmt(r.value, r.key === 'usdjpy' || r.key === 'us10y' ? 3 : 2)}${r.unit === '%' ? '%' : ''}</td><td class="num ${usCls(r.pct)}">${r.error ? autoEsc(r.error) : chg + '（' + usPct(r.pct) + '）'}</td><td class="mut">${r.error ? '' : (usFixed(r.key) ? '確定・' : '取引中・')}${autoEsc(r.source || '')}${r.note ? '・' + autoEsc(r.note) : ''}</td></tr>`);
     }
@@ -733,8 +737,8 @@ function usScriptPrompt(){
 【構成】
 0.オープニング（その日の米国市場で何が起きたかを、1文で言い切る）
 1.米国指数（ダウ・S&P500・ナスダック）
-2.その他の指数（SOX指数・ラッセル2000・VIX指数。1〜2文。動きの大きかったもの・その日の相場に関わったものだけ）
-3.日本への影響・金利・資産（日経平均先物・ドル円・米10年債利回り・金・ビットコイン・原油。画面には全部出るので、全部を読む必要はない。日経平均先物は、日経平均の前日終値より何円高い／安いかを伝えて今日の東京市場の目安にし、ほかは動きの大きかったもの・その日の相場に関わったものだけに触れる。市場全体のニュースの中に、ここの値動きの理由になるもの（金利の上昇・原油高・円安・金やビットコインの動きの理由など）があれば、ここで値動きと一緒に短く説明する。例：「トランプ氏がイランとの交渉を拒否したことで、原油のWTIは2.55％高となりました」）
+2.その他の株価指数（SOX指数・ラッセル2000・VIX指数・日経平均先物。日経平均先物は、日経平均の前日終値より何円高い／安いかを伝えて今日の東京市場の目安にする。SOX・ラッセル・VIX は動きの大きかったもの・その日の相場に関わったものだけ。合わせて1〜2文）
+3.その他の値動き（ドル円・米10年債利回り・金・ビットコイン・原油。画面には全部出るので、全部を読む必要はない。動きの大きかったもの・その日の相場に関わったものだけに触れる。市場全体のニュースの中に、ここの値動きの理由になるもの（金利の上昇・原油高・円安・金やビットコインの動きの理由など）があれば、ここで値動きと一緒に短く説明する。例：「トランプ氏がイランとの交渉を拒否したことで、原油のWTIは2.55％高となりました」）
 4.ニュース（市場全体のニュース。3.で値動きと一緒に説明したニュースは、ここではくり返さない。残りのうち、相場への影響が大きかった1〜2本だけを、1本につき1文（全角50文字以内）で説明する。全部は読まない）
 5.個別株（材料のあった銘柄のうち、値動きが大きい・材料が相場全体に関わる1〜2銘柄だけ。1銘柄につき1文（全角50文字以内）で「何が理由で・どうなったか」を言う。全部は読まない）
 6.決算（注目の2銘柄まで。1銘柄につき1文（全角50文字以内）。売上・利益・見通しを全部は言わず、株価が動いた理由になった1点だけを言う。売上・利益・ガイダンスの天気がずれている銘柄（例：売上・利益は予想を上回ったのにガイダンスが弱く売られた）を優先する。米国の決算はガイダンスが弱いと売られやすいことに触れてよい）
@@ -889,17 +893,17 @@ async function usScriptApply(){
   if(typeof usVidLoad !== 'function' || !(usVidLoad() || {}).data) return;
   if(await usVidBuild(null, true)) usVidStatus('✅ 場面ごとの台本に反映しました（文が変わった場面は、音声を作り直してください）', 'ok');
 }
-function usScriptBody(){ const re = new RegExp('^\\s*[\\[［【]\\s*(' + US_SCRIPT_TAGS.join('|') + ')\\s*[\\]］】]\\s*$'); return String(US.script || '').split('\n').filter(l => !re.test(l)).join('\n').trim(); }
+function usScriptBody(){ const re = US_TAG_RE(); return String(US.script || '').split('\n').filter(l => !re.test(l)).join('\n').trim(); }
 function usScriptChars(){ return usScriptBody().replace(/\s/g, '').length; }
 function usScriptChanged(){ US.script = (document.getElementById('usScript') || {}).value || ''; usPersist(); usStatus('usScriptStatus', `${usScriptChars()}文字（約${Math.round(usScriptChars() / 7)}秒）`); usRenderVideo(); }
 function usSnsChanged(){ US.snsThumb = (document.getElementById('usSnsThumb') || {}).value || ''; US.snsX = (document.getElementById('usSnsX') || {}).value || ''; usPersist(); }
 // 台本を区切りごとに分ける { '米国指数': '…', … }
 function usScriptSections(){
   const out = {}; let cur = '';
-  const re = new RegExp('^\\s*[\\[［【]\\s*(' + US_SCRIPT_TAGS.join('|') + ')\\s*[\\]］】]\\s*$');
+  const re = US_TAG_RE();
   for(const l of String(US.script || '').split('\n')){
     const m = l.match(re);
-    if(m){ cur = m[1]; out[cur] = out[cur] || ''; continue; }
+    if(m){ cur = US_TAG_ALIAS[m[1]] || m[1]; out[cur] = out[cur] || ''; continue; }
     if(cur && l.trim()) out[cur] += (out[cur] ? '\n' : '') + l.trim();
   }
   return out;
@@ -928,8 +932,8 @@ function usVideoData(){
     market: 'us', date: d.targetDate, prevDate: d.prevDate,
     scenes: {
       indices: { items: pick(['dji', 'spx', 'ixic']), narration: sec['米国指数'] || '' },
-      otherIndices: { items: pick(['sox', 'rut', 'vix']), narration: sec['その他の指数'] || '' },
-      // 動画では japan と assets を1つの場面（日本への影響・金利・資産）に出す。読み上げは assets に持つ
+      otherIndices: { items: pick(['sox', 'rut', 'vix']), narration: sec[US_TAG_OTHERS] || '' },
+      // 動画では日経平均先物を「その他の株価指数」（usOthers）に、ドル円と金利・資産を「その他の値動き」（usAssets）に出す。読み上げは otherIndices と assets に持つ
       japan: { futures: d.markets && d.markets.nikkeiFutures, items: pick(['usdjpy']), narration: '' },
       assets: { items: pick(['us10y', 'gold', 'btc', 'wti']), narration: sec[US_TAG_ASSETS] || '' },
       news: { items: usOrderByMention(p.marketNews.slice(0, 5).map(n => ({ title: n.title, detail: n.detail })), sec['ニュース'], n => [n.title, n.detail], true), narration: sec['ニュース'] || '' },
@@ -951,8 +955,8 @@ function usRenderVideo(){
   <table class="us-tbl"><tr><th>場面</th><th>画面に出すもの</th><th>読み上げ（台本の頭）</th></tr>
   ${line('0. サムネ・表紙', v.opening, '（東証版と同じ）')}
   ${line('1. 米国3指数', s.indices.narration, mv(s.indices.items) + '＋チャート')}
-  ${line('2. その他の指数', s.otherIndices.narration, mv(s.otherIndices.items))}
-  ${line('3. 日本への影響・金利・資産', s.assets.narration, (s.japan.futures ? `日経先物 ${usFmt(s.japan.futures.value, 0)}（日経平均比 ${usSign(s.japan.futures.vsNk225, 0)}）・` : '') + mv([...s.japan.items, ...s.assets.items]))}
+  ${line('2. ' + US_TAG_OTHERS, s.otherIndices.narration, mv(s.otherIndices.items) + (s.japan.futures ? `・日経先物 ${usFmt(s.japan.futures.value, 0)}（日経平均比 ${usSign(s.japan.futures.vsNk225, 0)}）` : ''))}
+  ${line('3. ' + US_TAG_ASSETS, s.assets.narration, mv([...s.japan.items, ...s.assets.items]))}
   ${line('4. ニュース', s.news.narration, s.news.items.length + '本')}
   ${line('5. 個別株', s.stocks.narration, s.stocks.items.map(i => autoEsc(i.name)).join('・') || 'なし')}
   ${line('6. 決算一覧', s.earnings.narration, s.earnings.pages.length ? s.earnings.pages.map((p, i) => `${i + 1}ページ目 ${p.length}銘柄`).join('・') : 'なし（場面ごと出さない）')}
@@ -1009,7 +1013,7 @@ function usVidSave(o){ try{ localStorage.setItem(US_VID_KEY, JSON.stringify(o));
 function usVidStatus(msg, cls){ usStatus('usVidStatus', msg, cls); }
 
 // 台本の区切り → 動画の場面
-const US_NAR_MAP = { cover: 'オープニング', index: '米国指数', usOthers: 'その他の指数', usAssets: US_TAG_ASSETS, news: 'ニュース', usStocks: '個別株', usEarnings1: '決算', summary: 'まとめ' };
+const US_NAR_MAP = { cover: 'オープニング', index: '米国指数', usOthers: US_TAG_OTHERS, usAssets: US_TAG_ASSETS, news: 'ニュース', usStocks: '個別株', usEarnings1: '決算', summary: 'まとめ' };
 // 読み上げで読み違える言葉は、ツールが読みがなに置き換えてから場面ごとの台本に入れる（2026-11-16 すみぽん「NYダウ・ラッセル2000・VIX の読みが変。ツール側で制御」）。
 // AI への指示には頼らない。台本の欄（全体）は元の表記のまま、③動画の場面ごとの台本（＝読み上げに渡す文）だけ読みがなにする。足すときはここに並べる
 const US_READINGS = [
@@ -1065,16 +1069,17 @@ function usTseData(){
   const q = (r, o = {}) => r ? Object.assign({ name: r.name, value: r.value, change: r.change, pct: r.pct, decimals: 2 }, o) : null;
   const by = (arr, key) => arr.find(r => r.key === key);
   const f = s.japan.futures;
-  const japan = [];
+  const futures = [];
   if(f && f.value != null){
     const d = Math.round(usN(f.vsNk225) || 0);
-    japan.push({ name: f.source === 'CME' ? '日経平均先物（CME）' : '日経平均先物', value: f.value, unit: '円', decimals: 0, change: f.vsNk225 == null ? null : d,
+    futures.push({ name: f.source === 'CME' ? '日経平均先物（CME）' : '日経平均先物', value: f.value, unit: '円', decimals: 0, change: f.vsNk225 == null ? null : d,
       changeLabel: '日経平均比', changeText: f.vsNk225 == null ? undefined : `${d > 0 ? '+' : d < 0 ? '-' : '±'}${Math.abs(d).toLocaleString('en-US')}円`,
       note: `日経平均の前日終値 ${usFmt(f.nk225Close, 0)}円` });
   }
-  const jpy = by(s.japan.items, 'usdjpy'); if(jpy) japan.push(q(jpy, { unit: '円', decimals: 2 }));
+  const jpy = by(s.japan.items, 'usdjpy');
   const t10 = by(s.assets.items, 'us10y');
   const assets = [
+    jpy && q(jpy, { unit: '円', decimals: 2 }),
     t10 && q(t10, { unit: '%', decimals: 3, changeText: `${usSign(t10.changeBp, 1)}bp` }),
     q(by(s.assets.items, 'gold'), { unit: 'ドル', decimals: 1 }),
     q(by(s.assets.items, 'btc'), { unit: 'ドル', decimals: 0 }),
@@ -1084,12 +1089,12 @@ function usTseData(){
   return {
     market: 'us', brand: '米国マーケット振り返り', date: v.date, headline: '',
     // 時刻は台本で読まず、画面の下の注記に出す（2026-11-14 すみぽん）
-    notes: { usAssets: `日本時間 ${usFetchedJst()} 時点${f && f.time ? `（日経平均先物は ${f.time} 時点）` : ''}`, usStocks: after && s.stocks.items.some(i => i.after) ? `時間外の値動きは日本時間 ${after} 時点` : '' },
+    notes: { usOthers: futures.length && f.time ? `日経平均先物は日本時間 ${f.time} 時点` : '', usAssets: `日本時間 ${usFetchedJst()} 時点`, usStocks: after && s.stocks.items.some(i => i.after) ? `時間外の値動きは日本時間 ${after} 時点` : '' },
     charts: s.indices.items.map(chart), others: [],
     contrib: { plus: [], minus: [] }, sectors: { up: [], down: [] }, rise: [], fall: [], trading: [],
     news: s.news.items.map(n => ({ title: n.title, body: n.detail })), news_image: null, summary: null, thumbnail: null,
     us: {
-      others: s.otherIndices.items.map(r => q(r)), japan: [], assets: [...japan, ...assets],   // 日本への影響と金利・資産は1つの場面（usAssets）に出す
+      others: [...s.otherIndices.items.map(r => q(r)), ...futures], japan: [], assets,   // 日経平均先物は「その他の株価指数」（usOthers）、ドル円と金利・資産は「その他の値動き」（usAssets）に出す（2026-12-12 すみぽん）
       stocks: s.stocks.items.map(i => ({ symbol: i.symbol, name: i.name, pct: i.pct, after: i.after, headline: i.headline, detail: i.detail })),
       earnings: s.earnings.pages.map(p => p.map(e => ({ symbol: e.symbol, name: e.name, timing: e.timing, dayPct: e.dayPct, afterPct: e.session === 'afterhours' ? e.afterPct : null, revenue: e.revenue || null, eps: e.eps || null, guidance: e.guidance || null, comment: e.comment || '' }))),
       afterAsOf: after,
