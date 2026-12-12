@@ -23,6 +23,7 @@ dot（ChatGPT）がツールのボタンを押すための道具（2026-12-03）
   python3 tools/bot/ssg.py press "米国版 📋 AI収集プロンプト"      … プロンプトの全文を表示し、prompt.txt にも保存
   python3 tools/bot/ssg.py press "米国版 📋 貼付（AIのレポート）" --text-file report.json
   python3 tools/bot/ssg.py press "米国版 📝 記録（FCCKの結果）" --text-file fcck.txt [--no-issues]
+  python3 tools/bot/ssg.py press "米国版 📥 台本の書き戻し" --text-file script.txt   … 直した台本（区切りの行も含めた全文）を置く
   python3 tools/bot/ssg.py us-script                               … 米国版の台本・サムネ案・X投稿文を表示し、us-script.txt に保存
   python3 tools/bot/ssg.py us-scenes                               … 米国版の動画の場面ごとの台本を表示し、us-scenes.txt に保存
 

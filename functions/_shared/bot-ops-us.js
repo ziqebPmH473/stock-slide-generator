@@ -35,6 +35,7 @@ export const US_BUTTONS = {
   FINISH: "米国版 ② ファクトチェック完了",
   SNS: "米国版 サムネ案の再生成",
   SCREEN: "米国版 一言・まとめを AI で作る",
+  SCRIPT_PUT: "米国版 📥 台本の書き戻し",   // dot が直した台本を置く（2026-12-13 すみぽん。ChatGPT の確認「修正した本文を保存する入口がない」）
 };
 const B = US_BUTTONS;
 export const isUsButton = (name) => /^米国版 /.test(String(name || ""));
@@ -80,7 +81,7 @@ export function usLatestDay(cal, nowMs) {
   const C = UsCore.make({ state: () => ({ cal }), settings: () => ({}), names: () => ({}), core: ssg });
   const t = C.usLocal(nowMs || Date.now(), "America/New_York");
   let d = t.date;
-  if (!(C.usNyDay(d) && t.min >= 960)) d = C.usAddDays(d, -1);
+  if (!(C.usNyDay(d) && t.min >= C.usNyCloseMin(d))) d = C.usAddDays(d, -1);   // 短縮取引の日は 13:00
   for (let i = 0; i < 10 && !C.usNyDay(d); i++) d = C.usAddDays(d, -1);
   return d;
 }
@@ -314,6 +315,23 @@ export async function usPress(ctx, req) {
       doc.video = C.usApplyScreen(doc.video, sc);
       log({ kind: "screen", model });
       out = { headline: doc.video.data.headline, summary: doc.video.data.summary, model, next: "（ここまで。読み上げの音声・動画の書き出しは人が画面で）" };
+      break;
+    }
+    case B.SCRIPT_PUT: {
+      // 直した台本の全文（区切りの行 [オープニング] などを含む）を置き、動画の場面ごとの台本を作り直す（画面で台本を書き換えたのと同じ。
+      // 文が変わった場面は音声の作り直しが要る。一言・まとめは変えないので、合わなくなったら「一言・まとめを AI で作る」を押し直す）
+      notAwaiting(); needData(); needText();
+      if (!doc.state.script) throw new Stop(409, `先に「${B.FINISH}」で台本を作ってください`);
+      const before = C.usScriptSections();
+      const next = C.usStripBlank(text.trim());
+      doc.state.script = next;
+      const after = C.usScriptSections();
+      if (!Object.keys(after).length) throw new Stop(400, "台本の区切りの行（[オープニング] など）が見つかりません。区切りの行も含めた全文で書き戻してください（保存していません）");
+      const missing = Object.keys(before).filter((k) => !(k in after));
+      const changed = Object.keys(after).filter((k) => before[k] !== after[k]);
+      doc.video = C.usVidNext(doc.video, now);
+      log({ kind: "script", changed });
+      out = { chars: C.usScriptChars(), changed, missing: missing.length ? missing : undefined, warning: missing.length ? `前の台本にあった区切りが無くなっています：${missing.join("・")}` : undefined, scenes: usScenesOf(doc.video), next: `（必要なら）${B.SCREEN}` };
       break;
     }
     default:

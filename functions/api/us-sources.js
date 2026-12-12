@@ -99,13 +99,30 @@ function decideTargetDate(spx, wanted) {
 // ビットコイン・ドル円は、データ取得のときに「取った時点の最新の値」も選べる（latest=usdjpy,btc。比べるのは同じく前の取引日の 16:00）
 export const INTRA_KEYS = ["usdjpy", "gold", "btc", "wti"];
 export const LATEST_OK = ["usdjpy", "btc"];
-// その日のニューヨーク 16:00 の秒（夏時間は 20:00 UTC、冬は 21:00 UTC）
-function nyCloseSec(date) {
-  for (const h of [20, 21]) {
-    const sec = Date.parse(`${date}T${h}:00:00Z`) / 1000;
-    if (+new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", hour: "numeric", hourCycle: "h23" }).format(new Date(sec * 1000)) === 16) return sec;
+// その日のニューヨーク 16:00 の秒（夏時間は 20:00 UTC、冬は 21:00 UTC）。短縮取引の日（early）は 13:00（2026-12-13 すみぽん）
+function nyCloseSec(date, early = []) {
+  const ny = early.includes(date) ? 13 : 16;
+  for (const h of [ny + 4, ny + 5]) {
+    const sec = Date.parse(`${date}T${String(h).padStart(2, "0")}:00:00Z`) / 1000;
+    if (+new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", hour: "numeric", hourCycle: "h23" }).format(new Date(sec * 1000)) === ny) return sec;
   }
-  return Date.parse(`${date}T21:00:00Z`) / 1000;
+  return Date.parse(`${date}T${ny + 5}:00:00Z`) / 1000;
+}
+// 米国の短縮取引の日：市場のカレンダー（/api/market-calendar が R2 の cal/market-calendar.json に置く。Finnhub の休場日の tradingHour）。
+// 無ければ決まりから（7/3・感謝祭の翌日・12/24。その日が平日で、休みでないとき）
+function earlyRule(date) {
+  const [y, m, d] = date.split("-").map(Number);
+  const dow = (mm, dd) => new Date(Date.UTC(y, mm - 1, dd)).getUTCDay();
+  if (dow(m, d) === 0 || dow(m, d) === 6) return false;
+  if (m === 7 && d === 3) return dow(7, 4) !== 6;
+  if (m === 12 && d === 24) return dow(12, 25) !== 6;
+  if (m === 11) { const first = dow(11, 1), thanks = 1 + ((4 - first + 7) % 7) + 21; return d === thanks + 1; }
+  return false;
+}
+async function earlyDays(env, dates) {
+  let early = null;
+  try { const o = env && env.STATE ? await env.STATE.get("cal/market-calendar.json") : null; const c = o ? await o.json() : null; if (c && c.us && Array.isArray(c.us.early)) early = c.us.early; } catch (e) {}
+  return dates.filter((d) => d && (early ? early.includes(d) : earlyRule(d)));
 }
 async function yahooIntraday(symbol, fromSec, toSec) {
   const d = await getJson(`${YH}/v8/finance/chart/${encodeURIComponent(symbol)}?period1=${Math.floor(fromSec)}&period2=${Math.floor(toSec)}&interval=5m`);
@@ -151,7 +168,7 @@ const NK_QUOTE = {
 const nkNum = (s) => { const m = String(s || "").replace(/,/g, "").match(/^[+-]?\d+(\.\d+)?/); return m ? num(m[0]) : null; };
 
 // ---------- part=markets ----------
-async function partMarkets(wanted, months, latestKeys = []) {
+async function partMarkets(wanted, months, latestKeys = [], env = null) {
   const errors = [];
   const nkPairs = [["indexes", "NK225"], ["commodities_futures", "JNICN"], ...MARKETS.filter((m) => m.nk).map((m) => m.nk)];
   const [daily, nk, cme] = await Promise.all([
@@ -199,7 +216,8 @@ async function partMarkets(wanted, months, latestKeys = []) {
   });
 
   // ドル円・金・ビットコイン・原油：5分足で米国の取引終了の時点（または最新）の値にそろえる。取れなければ日足のまま（asOf なし）
-  const closeT = nyCloseSec(td.target), prevT = td.prev ? nyCloseSec(td.prev) : null;
+  const early = await earlyDays(env, [td.target, td.prev]);
+  const closeT = nyCloseSec(td.target, early), prevT = td.prev ? nyCloseSec(td.prev, early) : null;
   const nowSec = Date.now() / 1000;
   if (prevT) {
     const intra = await Promise.all(INTRA_KEYS.map((k) => yahooIntraday(MARKETS.find((m) => m.key === k).symbol, prevT - 3 * 3600, Math.min(nowSec, closeT + 2 * 86400) + 600).catch((e) => ({ error: errMsg(e) }))));
@@ -496,7 +514,7 @@ export async function onRequestGet({ request, env }) {
     if (part === "target") return json({ ...out, ok: true });
 
     const jobs = {};
-    if (part === "all" || part === "markets") jobs.markets = partMarkets(td.target, Math.min(12, Math.max(1, fnum("months", 3))), (sp.get("latest") || "").split(",").filter((k) => LATEST_OK.includes(k)));
+    if (part === "all" || part === "markets") jobs.markets = partMarkets(td.target, Math.min(12, Math.max(1, fnum("months", 3))), (sp.get("latest") || "").split(",").filter((k) => LATEST_OK.includes(k)), env);
     if (part === "all" || part === "earnings") {
       const must = (sp.get("must") || "").split(/[,\s]+/).map((s) => s.trim().toUpperCase()).filter(Boolean);
       const th = { eu: fnum("eu", DEFAULT_TH.eu), ed: fnum("ed", DEFAULT_TH.ed), su: fnum("su", DEFAULT_TH.su), sd: fnum("sd", DEFAULT_TH.sd), small: fnum("small", DEFAULT_TH.small) };

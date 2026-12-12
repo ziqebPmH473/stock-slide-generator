@@ -12,7 +12,7 @@ const US_STATE_KEY = 'ssgus_state';
 const US_SET_KEY = 'ssgus_settings';
 // 画面と dot で同じもの（数字の表し方・候補の選び方・プロンプト・動画のデータの組み立て）は assets/us-core.js（2026-12-12）
 const USC = UsCore.make({ state: () => US, settings: () => usSettings(), names: () => US_NAMES, dict: () => window.MEIGARA_DICT, core: globalThis });
-const { US_DEFAULT_SET, US_TAG_OTHERS, US_TAG_ASSETS, US_SCRIPT_TAGS, US_TAG_ALIAS, US_TAG_RE, US_SCENE_LABEL, US_EARN_PER_PAGE, usFut, usN, usFmt, usPct, usSign, usCls, usRev, usCap, usDateJa, US_W_ICON, usW, US_TIMING, usHourJa, usJa, usWeather, usSaneActual, usEarnRows, usPickedEarn, usEarnMove, usEarnRank, usNewsCandidates, usMaxEarn, usDow, usAddDays, usLocal, usOsakaDay, usNyDay, usFixed, usFetchedJst, usDataText, US_COLLECT_PROMPT, usParseReport, usStockItems, usReportText, usResources, usScriptPrompt, US_SNS_PROMPT, usStripBlank, usFixedTags, usScriptBody, usScriptChars, usScriptSections, usVideoData, US_NAR_MAP, US_READINGS, usReading, usNarration, usOrderByMention, usTseData, US_SCREEN_PROMPT, usSummaryFallback, usCollectPrompt, usFactCheckPrompt, usSnsFromAnswer, usScreenResources, usParseScreenText, usVidNext, usApplyScreen } = USC;
+const { US_DEFAULT_SET, US_TAG_OTHERS, US_TAG_ASSETS, US_SCRIPT_TAGS, US_TAG_ALIAS, US_TAG_RE, US_SCENE_LABEL, US_EARN_PER_PAGE, usFut, usN, usFmt, usPct, usSign, usCls, usRev, usCap, usDateJa, US_W_ICON, usW, US_TIMING, usHourJa, usJa, usWeather, usSaneActual, usEarnRows, usPickedEarn, usEarnMove, usEarnRank, usNewsCandidates, usMaxEarn, usDow, usAddDays, usLocal, usOsakaDay, usNyDay, usFixed, usFetchedJst, usDataText, US_COLLECT_PROMPT, usParseReport, usStockItems, usReportText, usResources, usScriptPrompt, US_SNS_PROMPT, usStripBlank, usFixedTags, usScriptBody, usScriptChars, usScriptSections, usVideoData, US_NAR_MAP, US_READINGS, usReading, usNarration, usOrderByMention, usTseData, US_SCREEN_PROMPT, usSummaryFallback, usCollectPrompt, usFactCheckPrompt, usSnsFromAnswer, usScreenResources, usParseScreenText, usVidNext, usApplyScreen, usNyCloseMin } = USC;
 let US = { data: null, report: '', parsed: null, script: '', snsThumb: '', snsX: '', step: '1' };
 
 // ---------- 保存 ----------
@@ -107,7 +107,7 @@ let usDateAuto = '';   // 欄に自動で入れた日（手で変えたかどう
 function usNowTarget(at){
   const t = usLocal(at || Date.now(), 'America/New_York');
   let d = t.date;
-  if(!(usNyDay(d) && t.min >= 960)) d = usAddDays(d, -1);   // 16:00（ニューヨーク）の引けの前は、前の日
+  if(!(usNyDay(d) && t.min >= usNyCloseMin(d))) d = usAddDays(d, -1);   // 16:00（短縮取引の日は 13:00。ニューヨーク）の引けの前は、前の日
   for(let i = 0; i < 10 && !usNyDay(d); i++) d = usAddDays(d, -1);
   return d;
 }
@@ -305,12 +305,13 @@ function usRenderAll(){
 }
 
 // いつの値か（2026-12-12 すみぽん「データ取得の後の一覧に、いつのデータかを全部」）。日本時間の「12/12 6:00」と、何の時点か
-// その日の米国の取引終了（ニューヨーク 16:00）を日本時間で
+// その日の米国の取引終了（ニューヨーク 16:00。短縮取引の日は 13:00）を日本時間で
 function usNyCloseJst(date){
   if(!/^\d{4}-\d{2}-\d{2}$/.test(String(date || ''))) return '';
-  for(const h of [20, 21]){
-    const ms = Date.parse(`${date}T${h}:00:00Z`);
-    if(usLocal(ms, 'America/New_York').min === 960){ const t = new Date(ms + 9 * 3600e3); return `${t.getUTCMonth() + 1}/${t.getUTCDate()} ${t.getUTCHours()}:00`; }
+  const m = usNyCloseMin(date);
+  for(const h of [m / 60 + 4, m / 60 + 5]){
+    const ms = Date.parse(`${date}T${String(h).padStart(2, '0')}:00:00Z`);
+    if(usLocal(ms, 'America/New_York').min === m){ const t = new Date(ms + 9 * 3600e3); return `${t.getUTCMonth() + 1}/${t.getUTCDate()} ${t.getUTCHours()}:00`; }
   }
   return '';
 }
