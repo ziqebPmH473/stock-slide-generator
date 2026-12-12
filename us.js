@@ -196,6 +196,28 @@ async function usSwitchDay(nd, od){
   return 'new';
 }
 
+// ---------- 書き出したあとの確認（2026-12-12 すみぽん「誤作動防止。その日の動画を一回でも書き出したら、データ取得・貼付など元データが変わる操作は確認を出し、OK しないとやらない」）----------
+// 書き出しのボタン（③・④の横動画・縦動画）を押したら、その日の動画のデータ（ssgus_video）に exportedAt を残す（サーバーにも保存される）
+function usExportedAt(){ const o = usVidLoad() || {}; return o.exportedAt && o.exportedFor === usSyncDate() ? o.exportedAt : ''; }
+function usExportMark(){
+  const o = usVidLoad(); if(!o || !o.data) return;
+  o.exportedAt = new Date().toISOString(); o.exportedFor = o.data.date; usVidSave(o);
+}
+// OK なら true。書き出していなければ聞かずに true
+function usGuardExported(what){
+  const at = usExportedAt(); if(!at) return true;
+  return confirm(`${usDateJa(usSyncDate())} の動画は、もう書き出しています（${usSyncHm(at)}）。\n${what}と、書き出した動画と中身が変わります。続けますか？\nOK：続ける\nキャンセル：やめる`);
+}
+// 欄を手で直すとき：書き出したあとは、最初の1回だけ聞く（その欄をこの画面で開いているあいだ）。キャンセルなら元に戻す
+const usGuardFields = {};
+function usGuardField(id, what, restore){
+  const at = usExportedAt(); if(!at) return true;
+  if(usGuardFields[id] === at) return true;
+  if(usGuardExported(what)){ usGuardFields[id] = at; return true; }
+  const el = document.getElementById(id); if(el) el.value = restore;
+  return false;
+}
+
 // ---------- ① 取得 ----------
 // ドル円・ビットコインを「取った時点の最新の値」にするか（データ取得の横の選択。初期値は米国の取引終了の時点。2026-12-12 すみぽん）
 function usLatestKeys(s){ s = s || usSettings(); return [s.fxBasis === 'latest' && 'usdjpy', s.btcBasis === 'latest' && 'btc'].filter(Boolean); }
@@ -207,6 +229,8 @@ function usLatestKeys(s){ s = s || usSettings(); return [s.fxBasis === 'latest' 
 async function usFetch(btn){
   const s = usSettings();
   const date = (document.getElementById('usDate') || {}).value || '';
+  // 同じ日を取り直すときだけ（別の日に切り替えるときは、書き出した日の作業はその日の保存に残る）
+  if(btn && (date || usLatest || usSyncDate()) === usSyncDate() && !usGuardExported('データを取り直す')) return;
   const must = String(s.must || '').split(/[\s,、]+/).filter(Boolean).join(',');
   if(btn) btn.disabled = true;
   usStatus('usFetchStatus', '対象日を確かめています…');
@@ -278,13 +302,33 @@ function usNyCloseJst(date){
   }
   return '';
 }
+// その場所の date の hh:mm を日本時間の「12/12 9:00」に
+function usZonedJst(date, hm, tz){
+  const [h, m] = hm.split(':').map(Number), want = h * 60 + m;
+  let ms = Date.parse(`${date}T${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:00Z`);
+  for(let i = 0; i < 2; i++){ const l = usLocal(ms, tz); let diff = l.min - want; if(l.date > date) diff += 1440; if(l.date < date) diff -= 1440; ms -= diff * 60000; }
+  const t = new Date(ms + 9 * 3600e3);
+  return `${t.getUTCMonth() + 1}/${t.getUTCDate()} ${t.getUTCHours()}:${String(t.getUTCMinutes()).padStart(2, '0')}`;
+}
+// 日足の終値のだいたいの時刻（2026-12-12。Yahoo の日足に時刻は無いので、日足の区切りから）：ビットコイン＝世界標準時の0時、ドル円＝ロンドンの0時、
+// 金・原油＝清算値（金はニューヨーク 13:30、原油は 14:30）と思われる
+function usDailyAbout(r){
+  if(!r.date) return '';
+  if(r.key === 'btc') return usZonedJst(usAddDays(r.date, 1), '00:00', 'UTC');
+  if(r.key === 'usdjpy') return usZonedJst(usAddDays(r.date, 1), '00:00', 'Europe/London');
+  if(r.key === 'gold') return usZonedJst(r.date, '13:30', 'America/New_York');
+  if(r.key === 'wti') return usZonedJst(r.date, '14:30', 'America/New_York');
+  return '';
+}
+function usNoWrapTail(t){ const m = String(t || '').match(/^(\S+ \S+) (.+)$/); return m ? `${autoEsc(m[1])} <span style="white-space:nowrap">${autoEsc(m[2])}</span>` : autoEsc(t); }
 function usWhen(r){
   const d = US.data || {};
-  if(r.asOf === 'latest') return { at: `${r.time || ''}（取った時点の最新）`, base: `${r.prevTime || usNyCloseJst(d.prevDate)}（前の取引日の米国の取引終了）` };
-  if(r.asOf === 'close') return { at: `${r.time || usNyCloseJst(r.date)}（米国の取引終了）`, base: `${r.prevTime || usNyCloseJst(d.prevDate)}（前の取引日の米国の取引終了）` };
-  if(r.source === '日経') return { at: `${r.time || ''}（取った時点）`, base: '' };
-  if(['dji', 'spx', 'ixic', 'sox', 'rut', 'vix', 'us10y'].includes(r.key) && r.date) return { at: `${usNyCloseJst(r.date)}（${r.date === d.targetDate ? '' : r.date + ' の'}米国の取引終了）`, base: '前の取引日の米国の取引終了' };
-  return { at: r.date ? `${r.date} の日足の終値（時刻は取引所の区切り）` : '', base: '前の日の日足の終値' };
+  if(r.asOf === 'latest') return { at: `${r.time || ''} 最新`, base: `${r.prevTime || usNyCloseJst(d.prevDate)} 米国の引け` };
+  if(r.asOf === 'close') return { at: `${r.time || usNyCloseJst(r.date)} 米国の引け`, base: r.prevTime || usNyCloseJst(d.prevDate) };
+  if(r.source === '日経') return { at: `${r.time || ''} 取った時点`, base: '' };
+  if(['dji', 'spx', 'ixic', 'sox', 'rut', 'vix', 'us10y'].includes(r.key) && r.date) return { at: `${usNyCloseJst(r.date)} 米国の引け`, base: r.date === d.targetDate ? usNyCloseJst(d.prevDate) : '前の取引日の引け' };
+  const about = usDailyAbout(r);
+  return { at: r.date ? `日足（${about ? `${about}ごろ` : r.date}）` : '', base: '前の日の日足' };
 }
 
 function usRenderMarkets(){
@@ -293,19 +337,19 @@ function usRenderMarkets(){
   if(!m || !m.markets){ el.innerHTML = ''; return; }
   const rows = [];
   for(const sc of [1, 2, 3]){
-    rows.push(`<tr><th colspan="5" class="us-sec">${sc}. ${US_SCENE_LABEL[sc]}</th></tr>`);
+    rows.push(`<tr><th colspan="4" class="us-sec">${sc}. ${US_SCENE_LABEL[sc]}</th></tr>`);
     if(sc === 2 && m.nikkeiFutures){
       const f = m.nikkeiFutures;
-      rows.push(`<tr><td>日経先物（${autoEsc(f.source)}）</td><td class="num">${usFmt(f.value, 0)}</td><td class="num ${usCls(usFut(f).chg)}">前日比 ${usSign(usFut(f).chg, 0)}（${usPct(usFut(f).pct)}）</td><td>${autoEsc(f.time || '')}${f.source !== 'CME' && / 6:00$/.test(f.time || '') ? '（大阪の夜間取引の終値）' : '（取った時点）'}<br><span class="mut">比べた値：${f.source !== 'CME' && /^\d+\/\d+/.test(f.nk225Time || '') ? autoEsc(f.nk225Time.split(' ')[0]) + ' 15:45' : ''}（${autoEsc(usFut(f).label)} ${usFmt(usFut(f).base, 0)}円）</span></td><td class="mut">${usFixed('futures') ? '確定' : '取引中'}${f.note ? '・' + autoEsc(f.note) : ''}</td></tr>`);
+      rows.push(`<tr><td>日経先物<br><span class="mut">${usFixed('futures') ? '確定' : '取引中'}・${autoEsc(f.source)}${f.note ? '・' + autoEsc(f.note) : ''}</span></td><td class="num">${usFmt(f.value, 0)}</td><td class="num us-chg ${usCls(usFut(f).chg)}">${usSign(usFut(f).chg, 0)}<wbr>（${usPct(usFut(f).pct)}）</td><td>${autoEsc(f.time || '')}${f.source !== 'CME' && / 6:00$/.test(f.time || '') ? ' <span style="white-space:nowrap">夜間の終値</span>' : ' 取った時点'}<br><span class="mut">比べた値 ${f.source !== 'CME' && /^\d+\/\d+/.test(f.nk225Time || '') ? autoEsc(f.nk225Time.split(' ')[0]) + ' 15:45 日中の終値' : autoEsc(usFut(f).label)} ${usFmt(usFut(f).base, 0)}円</span></td></tr>`);
     }
     for(const r of m.markets.filter(x => sc === 3 ? (x.scene === 3 || x.scene === 4) : x.scene === sc)){
       const chg = r.key === 'us10y' && r.changeBp !== undefined ? `${usSign(r.changeBp, 1)}bp` : usSign(r.change);
-      rows.push(`<tr><td>${autoEsc(r.name)}</td><td class="num">${r.error ? '－' : usFmt(r.value, r.key === 'usdjpy' || r.key === 'us10y' ? 3 : 2)}${r.unit === '%' ? '%' : ''}</td><td class="num ${usCls(r.pct)}">${r.error ? autoEsc(r.error) : chg + '（' + usPct(r.pct) + '）'}</td><td>${r.error ? '' : (w => `${autoEsc(w.at)}${w.base ? `<br><span class="mut">比べた値：${autoEsc(w.base)}</span>` : ''}`)(usWhen(r))}</td><td class="mut">${r.error ? '' : (usFixed(r.key) ? '確定・' : '取引中・')}${autoEsc(r.source || '')}${r.note ? '・' + autoEsc(r.note) : ''}</td></tr>`);
+      rows.push(`<tr><td>${autoEsc(r.name)}${r.error ? '' : `<br><span class="mut">${usFixed(r.key) ? '確定' : '取引中'}・${autoEsc(r.source || '')}${r.note ? '・' + autoEsc(r.note) : ''}</span>`}</td><td class="num">${r.error ? '－' : usFmt(r.value, r.key === 'usdjpy' || r.key === 'us10y' ? 3 : 2)}${r.unit === '%' ? '%' : ''}</td><td class="num us-chg ${usCls(r.pct)}">${r.error ? autoEsc(r.error) : chg + '<wbr>（' + usPct(r.pct) + '）'}</td><td>${r.error ? '' : (w => `${usNoWrapTail(w.at)}${w.base ? `<br><span class="mut">比べた値 ${autoEsc(w.base)}</span>` : ''}`)(usWhen(r))}</td></tr>`);
     }
   }
   const c = US.cal;
   const calNote = c ? `休みのカレンダー：${autoEsc(c.until || '')} まで（米国＝${autoEsc((c.sources || {}).usHolidays || '')}・日本＝${autoEsc((c.sources || {}).jpHolidays || '')}・祝日取引＝${autoEsc((c.sources || {}).holidayTrading || '')}）${(c.errors || []).length ? '　⚠ ' + autoEsc(c.errors.join(' / ')) : ''}` : '⚠ 休みのカレンダーが取れていません（土日だけで判定しています）';
-  el.innerHTML = `<table class="us-tbl"><tr><th>名前</th><th>値</th><th>前日比</th><th>いつの値（日本時間）</th><th>状態・取得先</th></tr>${rows.join('')}</table><div class="mut" style="margin-top:4px;">「確定」＝取った時点で取引が止まっている値（台本で数字を読んでよい）。「取引中」＝動いている可能性がある値（台本では方向と％だけ）。${calNote}</div>`;
+  el.innerHTML = `<div class="us-scroll"><table class="us-tbl us-mk"><tr><th>名前</th><th>値</th><th>前日比</th><th>いつの値</th></tr>${rows.join('')}</table></div><div class="mut" style="margin-top:4px;">「いつの値」は日本時間。「米国の引け」＝米国の取引終了（ニューヨーク 16:00）、「比べた値」＝前日比で比べた時点。「確定」＝取った時点で取引が止まっている値（台本で数字を読んでよい）。「取引中」＝動いている可能性がある値（台本では方向と％だけ）。${calNote}</div>`;
 }
 
 function usRenderEarnings(){
@@ -357,11 +401,14 @@ function usCollectPromptText(){
 function usCopyCollect(btn){ const t = usCollectPromptText(); if(t){ autoClip(t, btn); usStep('2'); } }
 
 function usReportChanged(){
+  if(!usGuardField('usReport', 'レポートを変える', US.report || '')) return;
   US.report = (document.getElementById('usReport') || {}).value || '';
   US.parsed = US.report.trim() ? usParseReport(US.report) : null;
   usPersist(); usRenderReport(); usRenderEarnings();
 }
 async function usPasteReport(btn){
+  if(!usGuardExported('レポートを貼り直す')) return;
+  usGuardFields.usReport = usExportedAt();   // いま聞いたので、続く欄の変更では聞かない
   const el = document.getElementById('usReport');
   try{ el.value = await navigator.clipboard.readText(); }
   catch(e){ el.focus(); alert('クリップボードを読み取れませんでした。Ctrl+V で貼り付けてください。'); return; }
@@ -455,6 +502,7 @@ async function usGenSns(btn){
 }
 async function usRunAll(btn){
   if(!US.data){ alert('先に①データ取得をしてください'); return; }
+  if(!usGuardExported('台本・動画のデータ・サムネ案・X投稿文・一言とまとめを作り直す')) return;
   if(!US.parsed){ alert('②に AI のレポート（JSON）を貼ってください'); return; }
   const o = btn.textContent; btn.disabled = true;
   usStep('v');
@@ -480,6 +528,7 @@ async function usRunAll(btn){
   finally{ btn.disabled = false; setTimeout(() => { btn.textContent = o; }, 2500); }
 }
 async function usRegen(kind, btn){
+  if(!usGuardExported(kind === 'script' ? '台本を作り直す' : 'サムネ案・X投稿文を作り直す')) return;
   btn.disabled = true;
   try{
     if(kind === 'script'){
@@ -498,7 +547,7 @@ async function usScriptApply(){
   if(typeof usVidLoad !== 'function' || !(usVidLoad() || {}).data) return;
   if(await usVidBuild(null, true)) usVidStatus('✅ 場面ごとの台本に反映しました（文が変わった場面は、音声を作り直してください）', 'ok');
 }
-function usScriptChanged(){ US.script = (document.getElementById('usScript') || {}).value || ''; usPersist(); usStatus('usScriptStatus', `${usScriptChars()}文字（約${Math.round(usScriptChars() / 7)}秒）`); usRenderVideo(); }
+function usScriptChanged(){ if(!usGuardField('usScript', '台本を変える', US.script || '')) return; US.script = (document.getElementById('usScript') || {}).value || ''; usPersist(); usStatus('usScriptStatus', `${usScriptChars()}文字（約${Math.round(usScriptChars() / 7)}秒）`); usRenderVideo(); }
 function usSnsChanged(){ US.snsThumb = (document.getElementById('usSnsThumb') || {}).value || ''; US.snsX = (document.getElementById('usSnsX') || {}).value || ''; usPersist(); usThumbPickRender(); }
 function usRenderVideo(){
   const el = document.getElementById('usVideoData'); if(!el) return;
@@ -549,6 +598,7 @@ function usInit(){
     usRestore(); usFillSettings(); usModelInit(); usRenderAll();
     usStep(US.step || '1');
     usSyncBoot().then(() => usSyncList());
+    for(const id of ['usVidExport', 'usVidExportV']){ const el = document.getElementById(id); if(el) el.addEventListener('click', (e) => { if(e.target && e.target.closest && e.target.closest('button')) usExportMark(); }, true); }
     if(US.script) usStatus('usScriptStatus', `${usScriptChars()}文字（約${Math.round(usScriptChars() / 7)}秒）`);
     if(!US.cal) usFetchCalendar().then(() => usDateRefresh(false));   // 休みのカレンダーがまだ無い端末（直近の日の計算に使う）
     // ブラウザのタブに戻ってきたとき（開いたまま日が変わっていないか）
@@ -580,6 +630,7 @@ async function usScreenText(){
 // 動画のデータを作る（AI は呼ばない）。台本のその区切りが前と同じなら、前の文と音声の長さを引き継ぐ（東証版の vidBuild と同じ）
 async function usVidBuild(btn, quiet){
   if(!US.data){ usVidStatus('先に①データ取得をしてください', 'error'); return false; }
+  if(btn && !usGuardExported('動画のデータを作り直す')) return false;
   if(btn) btn.disabled = true;
   try{
     const saved = usVidNext(usVidLoad(), new Date().toISOString());   // assets/us-core.js
@@ -592,6 +643,7 @@ async function usVidBuild(btn, quiet){
   finally{ if(btn) btn.disabled = false; }
 }
 async function usVidScreenAi(btn){
+  if(btn && !usGuardExported('冒頭の一言とまとめを作り直す')) return;
   const o = usVidLoad();
   if(!o || !o.data){ if(!(await usVidBuild(null, true))) return; }
   if(btn) btn.disabled = true;

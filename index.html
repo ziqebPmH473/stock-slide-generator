@@ -390,6 +390,8 @@ body.mode-full #vThumbBtn { display:none; }
 .us-rep ol { margin:4px 0 8px 18px; font-size:12px; }
 .us-rep li { margin-bottom:4px; }
 @media (max-width:700px){ .us-mvs { grid-template-columns:1fr; } }
+/* スマホ：① の指数の一覧は、前日比を2行にして横にはみ出さないようにする（2026-12-12） */
+@media (max-width:700px){ .us-mk td.num.us-chg { white-space:normal; } .us-mk td, .us-mk th { padding:4px 3px; font-size:11px; } }
 
 /* ===== 自動版：ステップウィザード（1画面1工程）===== */
 .astep-head { position:sticky; top:0; z-index:30; background:var(--bg); padding:6px 0 10px; margin-bottom:14px; border-bottom:1px solid var(--border); }
