@@ -28,7 +28,19 @@ function usSaveSettings(){
     s[k] = typeof US_DEFAULT_SET[k] === 'number' ? (isFinite(parseFloat(el.value)) ? parseFloat(el.value) : US_DEFAULT_SET[k]) : el.value;
   }
   try{ localStorage.setItem(US_SET_KEY, JSON.stringify(s)); }catch(e){}
+  usSettingsPush();
   if(US.data) usRenderAll();   // 天気の幅・載せる銘柄の決まりを変えたら描き直す
+}
+// ⚙設定をサーバーにも置く（dot の米国版が人の設定で動くように。2026-12-12 すみぽん「APIだと既定値になってない？設定の方を呼んでくれないと困る」）。
+// 前に送ったものと同じなら送らない
+async function usSettingsPush(){
+  if(typeof SSG_NOSYNC!=='undefined' && SSG_NOSYNC) return;
+  const body = JSON.stringify({ settings: usSettings() });
+  if(localStorage.getItem('ssgus_settings_sent') === body) return;
+  try{
+    const r = await (await fetch('/api/us-state?settings=1', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body })).json();
+    if(r.ok) localStorage.setItem('ssgus_settings_sent', body);
+  }catch(e){}
 }
 function usFillSettings(){
   const s = usSettings();
@@ -1039,6 +1051,7 @@ async function usSyncBoot(){
   try{
     const r = await (await fetch('/api/us-state', { cache: 'no-store' })).json();
     if(!r.ok){ usSyncOff = r.error || 'サーバー保存は使えません'; return; }
+    usSettingsPush();   // まだサーバーに無い・変わった ⚙設定を送る
     const days = r.days || [];
     const cur = usSyncDate(), sync = usSyncGet();
     // 読み込みは手動（2026-11-16 すみぽん「手動で読み込むように」）。知らせるだけ

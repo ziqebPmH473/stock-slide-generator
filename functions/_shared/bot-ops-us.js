@@ -9,7 +9,7 @@
 //   ② の完了を3つに分けたのは、AI を続けて3回呼ぶと1回の呼び出しが長くなる（dot の待ち時間を超える）ため。
 // ・プロンプトを出したら、その結果を書き戻すまで次のプロンプトは出さない（作業の botFlow の awaiting）。
 // ・保存は画面と同じ形（doc = { state, video, audio }）。人は米国版の ⚙設定 → サーバー保存の一覧 → chatgpt-dot →「読み込む」で続きから使える。
-//   ⚙設定（載せる銘柄の決まり・天気の幅・固定のハッシュタグ）は画面の端末にしか無いので、dot は初期値で作る。
+//   ⚙設定（載せる銘柄の決まり・天気の幅・固定のハッシュタグ・ドル円とビットコインの取り方）は、人が画面で保存したもの（us/settings.json。humanUsSettings）。無ければ初期値。
 //   テキストモデル・一言とまとめのモデルは、人が東証版の ⚙設定で保存したもの（humanSettings）に合わせる。
 // ============================================================
 import ssg from "../../assets/ssg-core.js";
@@ -19,6 +19,8 @@ import { onRequestGet as calendarApi } from "../api/market-calendar.js";
 import { onRequestPost as analyzeApi } from "../api/analyze.js";
 import { putUsState } from "../api/us-state.js";
 import { humanSettings, loadDict, Stop } from "./bot-ops.js";
+import { scoped, ownerList } from "./store.js";
+import { BOT_ACCOUNTS } from "./acl.js";
 
 const MAX_TEXT = 200000;
 export const US_BUTTONS = {
@@ -37,10 +39,25 @@ export const US_BUTTONS = {
 const B = US_BUTTONS;
 export const isUsButton = (name) => /^米国版 /.test(String(name || ""));
 
-// assets/us-core.js をサーバーで使う（作業はこの呼び出しの state、⚙設定は初期値、社名は作業に入れた names）
-function coreOf(doc, dict) {
-  const C = UsCore.make({ state: () => doc.state, settings: () => Object.assign({}, C.US_DEFAULT_SET), names: () => doc.state.names || {}, dict: () => dict, core: ssg });
+// assets/us-core.js をサーバーで使う（作業はこの呼び出しの state、⚙設定は人が米国版の ⚙設定で保存したもの（無ければ初期値）、社名は作業に入れた names）
+function coreOf(doc, dict, set) {
+  const C = UsCore.make({ state: () => doc.state, settings: () => Object.assign({}, C.US_DEFAULT_SET, set || {}), names: () => doc.state.names || {}, dict: () => dict, core: ssg });
   return C;
+}
+
+// 人が米国版の ⚙設定で保存したもの（/api/us-state?settings=1 の us/settings.json）。人のアカウントの中でいちばん新しいもの。無ければ null
+// （2026-12-12 すみぽん「設定タブの内容とかって、APIだと既定値になってない？設定の方を呼んでくれないと困る」）
+export async function humanUsSettings(env) {
+  if (!env || !env.STATE) return null;
+  let best = null;
+  for (const owner of await ownerList(env.STATE)) {
+    if (BOT_ACCOUNTS.includes(owner)) continue;
+    const o = await scoped(env.STATE, owner).get("us/settings.json");
+    if (!o) continue;
+    const s = await o.json().catch(() => null);
+    if (s && s.settings && (!best || String(s.updatedAt || "") > String(best.updatedAt || ""))) best = s;
+  }
+  return best ? best.settings : null;
 }
 
 export async function readUsDay(bucket, date) {
@@ -127,7 +144,8 @@ export async function usPress(ctx, req) {
   const needData = () => { if (!doc.state.data) throw new Stop(409, `先に「${B.FETCH}」をしてください`); };
   const log = (o) => flow.log.push(Object.assign({ at: now, button: req.button }, o));
   const dict = await loadDict(ctx.env, ctx.origin).catch(() => undefined);
-  const C = coreOf(doc, dict);
+  const us = await humanUsSettings(ctx.env).catch(() => null) || {};
+  const C = coreOf(doc, dict, us);
   // 読み取ったレポート（画面の US.parsed と同じ。保存はしない。画面も開いたときに読み直す）
   const setReport = (t) => { doc.state.report = t; doc.state.parsed = String(t || "").trim() ? C.usParseReport(t) : null; };
   setReport(doc.state.report);
@@ -143,9 +161,10 @@ export async function usPress(ctx, req) {
       const tg = await apiJson(usSourcesApi, ctx, `/api/us-sources?part=target&date=${date}`);
       if (!tg.targetDate) throw new Stop(502, tg.error || "対象日を確かめられませんでした");
       if (tg.targetDate !== date || (tg.latestDate || tg.targetDate) !== date) throw new Stop(409, `取れる対象日は ${tg.latestDate || tg.targetDate} で、${date} ではありません（取得しません）`, { targetDate: tg.targetDate, latestDate: tg.latestDate });
-      // ドル円・ビットコインの値（2026-12-12 すみぽん「dot の API では引数で」）：fx・btc に "close"（米国の取引終了時点。初期値）か "latest"（取った時点の最新）
+      // ドル円・ビットコインの値（2026-12-12 すみぽん「dot の API では引数で」）：fx・btc に "close"（米国の取引終了時点）か "latest"（取った時点の最新）。省略すると人の ⚙設定
       for (const k of ["fx", "btc"]) if (req[k] !== undefined && !["close", "latest"].includes(req[k])) throw new Stop(400, `${k} は "close"（米国の取引終了時点）か "latest"（取った時点の最新）です`);
-      const s = Object.assign({}, C.US_DEFAULT_SET, { fxBasis: req.fx || "close", btcBasis: req.btc || "close" });
+      // 省略したときは、人が ⚙設定（① の下の選択）で選んだもの
+      const s = Object.assign({}, C.US_DEFAULT_SET, us, req.fx ? { fxBasis: req.fx } : {}, req.btc ? { btcBasis: req.btc } : {});
       const latest = [s.fxBasis === "latest" && "usdjpy", s.btcBasis === "latest" && "btc"].filter(Boolean);
       const must = String(s.must || "").split(/[\s,、]+/).filter(Boolean).join(",");
       const q = (o) => new URLSearchParams(Object.assign({ date }, o)).toString();

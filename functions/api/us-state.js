@@ -8,6 +8,7 @@
 //   PUT  /api/us-state?date=D&audio=K      … 音声を置く（見出し X-Text（URL エンコード）・X-Seconds・X-Speed）
 //   GET  /api/us-state?date=D&history=1    … 前の版の一覧（新しい順）。GET ?date=D&rev=N … 前の版の作業
 //   PUT  /api/us-state?date=D&restore=N    … 前の版 N を今の版にする（今の版も前の版として残す）
+//   GET/PUT /api/us-state?settings=1        … 米国版の ⚙設定（us/settings.json。本文 { settings }）。dot の米国版が人の設定で動くように（2026-12-12 すみぽん）
 // 前の版（2026-11-16）：上書きするとき前の作業を us/<日付>/hist/<rev>.json に残す。決まりは東証版（/api/state）と同じ
 //   （1日ごとに新しい順で5世代・30分ごとに1世代。基準日の変わり目などは別に3世代）。音声は場面ごとに上書きされるので、前の版には入らない。
 // 置き場所：us/<日付>/state.json、us/<日付>/audio/<キー>。日付は米国の対象日。新しい順で KEEP_DAYS 日より前は消す。
@@ -82,6 +83,7 @@ export async function onRequestGet(context) {
   const date = url.searchParams.get("date"), audio = url.searchParams.get("audio");
   try {
     if (url.searchParams.get("owners")) return json({ ok: true, me: sc.me, owners: await owners(context.env.STATE, sc.me, days) });
+    if (url.searchParams.get("settings")) { const o = await bucket.get("us/settings.json"); return json({ ok: true, settings: o ? ((await o.json()).settings || null) : null }); }
     if (!date) return json({ ok: true, days: await days(bucket), keep: KEEP_DAYS, owner: sc.owner, me: sc.me });
     if (!DATE_RE.test(date)) return json({ ok: false, error: "日付の形が違います" }, 400);
     if (url.searchParams.get("history")) return json({ ok: true, history: (await gens(bucket, date)).map(({ key, ...g }) => g), keep: KEEP_GENS });
@@ -124,6 +126,14 @@ export async function onRequestPut(context) {
   const bucket = sc.bucket;
   const url = new URL(request.url);
   const date = url.searchParams.get("date"), audio = url.searchParams.get("audio");
+  if (url.searchParams.get("settings")) {
+    let b = {}; try { b = await request.json(); } catch (e) {}
+    const s = b && b.settings;
+    if (!s || typeof s !== "object" || Array.isArray(s) || JSON.stringify(s).length > 20000) return json({ ok: false, error: "settings の形が違います" }, 400);
+    const now = new Date().toISOString();
+    await bucket.put("us/settings.json", JSON.stringify({ v: 1, updatedAt: now, settings: s }), { httpMetadata: { contentType: "application/json" } });
+    return json({ ok: true, updatedAt: now });
+  }
   if (!date || !DATE_RE.test(date)) return json({ ok: false, error: "日付の形が違います" }, 400);
   try {
     if (url.searchParams.get("restore")) {

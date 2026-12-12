@@ -19,7 +19,7 @@ dot（ChatGPT）がツールのボタンを押すための道具（2026-12-03）
 
   米国版（2026-12-12）：ボタンの名前が「米国版 」で始まるものは米国版の作業（日付は取引が終わっている直近の米国の取引日。自動で決まる）
   python3 tools/bot/ssg.py us-day                                  … 米国版の dot の保存の様子（版・次に書き戻すもの・回数）
-  python3 tools/bot/ssg.py press "米国版 ① データ取得" [--fx latest] [--btc latest]   … ドル円・ビットコインを取った時点の最新に（省略時は米国の取引終了時点）
+  python3 tools/bot/ssg.py press "米国版 ① データ取得" [--fx latest] [--btc latest]   … ドル円・ビットコインを取った時点の最新に（省略時は人が画面の ⚙設定で選んだもの。無ければ米国の取引終了時点）
   python3 tools/bot/ssg.py press "米国版 📋 AI収集プロンプト"      … プロンプトの全文を表示し、prompt.txt にも保存
   python3 tools/bot/ssg.py press "米国版 📋 貼付（AIのレポート）" --text-file report.json
   python3 tools/bot/ssg.py press "米国版 📝 記録（FCCKの結果）" --text-file fcck.txt [--no-issues]

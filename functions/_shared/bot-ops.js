@@ -238,9 +238,10 @@ export async function press(ctx, req) {
   const have = man ? Number(man.rev) || 0 : 0;
   if (Number(req.baseRev) !== have) throw new Stop(409, `版が変わっています（いま ${have}、送られたのは ${req.baseRev}）。上書きせずに止めました`, { conflict: true, rev: have });
   if (!man) await carrySettings(bucket, date, ls);
-  // 一言・まとめのモデルは、人が画面で保存したものに合わせる（モデルは人が決める。読み替えの表はアカウントごとなので合わせない。2026-12-11 すみぽん）
+  // ⚙設定は、人が画面で保存したものに合わせる（2026-12-11 モデル。2026-12-12 すみぽん「設定タブの内容とかって、APIだと既定値になってない？設定の方を呼んでくれないと困る」で全部）。
+  // 台本の読み替えの表（autoReadings）は ⚙設定ではなく（③動画）、アカウントごとなので合わせない（2026-12-11）
   const hs = await humanSettings(ctx.env).catch(() => null);
-  if (hs) for (const id of ["vidScreenModel", "autoModelOverride"]) if (id in hs) ls[PREFIX + id] = hs[id];
+  if (hs) for (const id of SETTING_IDS) if (id !== "autoReadings" && id in hs) ls[PREFIX + id] = hs[id];
   const flow = flowOf(ls);
   const now = new Date(ctx.nowMs || Date.now()).toISOString();
   const text = typeof req.text === "string" ? req.text : "";
