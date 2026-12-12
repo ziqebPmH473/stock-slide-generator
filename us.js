@@ -268,25 +268,44 @@ function usRenderAll(){
   usDateNote();
 }
 
+// いつの値か（2026-12-12 すみぽん「データ取得の後の一覧に、いつのデータかを全部」）。日本時間の「12/12 6:00」と、何の時点か
+// その日の米国の取引終了（ニューヨーク 16:00）を日本時間で
+function usNyCloseJst(date){
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(String(date || ''))) return '';
+  for(const h of [20, 21]){
+    const ms = Date.parse(`${date}T${h}:00:00Z`);
+    if(usLocal(ms, 'America/New_York').min === 960){ const t = new Date(ms + 9 * 3600e3); return `${t.getUTCMonth() + 1}/${t.getUTCDate()} ${t.getUTCHours()}:00`; }
+  }
+  return '';
+}
+function usWhen(r){
+  const d = US.data || {};
+  if(r.asOf === 'latest') return { at: `${r.time || ''}（取った時点の最新）`, base: `${r.prevTime || usNyCloseJst(d.prevDate)}（前の取引日の米国の取引終了）` };
+  if(r.asOf === 'close') return { at: `${r.time || usNyCloseJst(r.date)}（米国の取引終了）`, base: `${r.prevTime || usNyCloseJst(d.prevDate)}（前の取引日の米国の取引終了）` };
+  if(r.source === '日経') return { at: `${r.time || ''}（取った時点）`, base: '' };
+  if(['dji', 'spx', 'ixic', 'sox', 'rut', 'vix', 'us10y'].includes(r.key) && r.date) return { at: `${usNyCloseJst(r.date)}（${r.date === d.targetDate ? '' : r.date + ' の'}米国の取引終了）`, base: '前の取引日の米国の取引終了' };
+  return { at: r.date ? `${r.date} の日足の終値（時刻は取引所の区切り）` : '', base: '前の日の日足の終値' };
+}
+
 function usRenderMarkets(){
   const el = document.getElementById('usMarkets'); if(!el) return;
   const m = US.data && US.data.markets;
   if(!m || !m.markets){ el.innerHTML = ''; return; }
   const rows = [];
   for(const sc of [1, 2, 3]){
-    rows.push(`<tr><th colspan="4" class="us-sec">${sc}. ${US_SCENE_LABEL[sc]}</th></tr>`);
+    rows.push(`<tr><th colspan="5" class="us-sec">${sc}. ${US_SCENE_LABEL[sc]}</th></tr>`);
     if(sc === 2 && m.nikkeiFutures){
       const f = m.nikkeiFutures;
-      rows.push(`<tr><td>日経先物（${autoEsc(f.source)}）</td><td class="num">${usFmt(f.value, 0)}</td><td class="num ${usCls(usFut(f).chg)}">前日比 ${usSign(usFut(f).chg, 0)}（${usPct(usFut(f).pct)}）</td><td class="mut">${usFixed('futures') ? '確定' : '取引中'}・${autoEsc(f.time || '')}${f.note ? '・' + autoEsc(f.note) : ''}</td></tr>`);
+      rows.push(`<tr><td>日経先物（${autoEsc(f.source)}）</td><td class="num">${usFmt(f.value, 0)}</td><td class="num ${usCls(usFut(f).chg)}">前日比 ${usSign(usFut(f).chg, 0)}（${usPct(usFut(f).pct)}）</td><td>${autoEsc(f.time || '')}${f.source !== 'CME' && / 6:00$/.test(f.time || '') ? '（大阪の夜間取引の終値）' : '（取った時点）'}<br><span class="mut">比べた値：${f.source !== 'CME' && /^\d+\/\d+/.test(f.nk225Time || '') ? autoEsc(f.nk225Time.split(' ')[0]) + ' 15:45' : ''}（${autoEsc(usFut(f).label)} ${usFmt(usFut(f).base, 0)}円）</span></td><td class="mut">${usFixed('futures') ? '確定' : '取引中'}${f.note ? '・' + autoEsc(f.note) : ''}</td></tr>`);
     }
     for(const r of m.markets.filter(x => sc === 3 ? (x.scene === 3 || x.scene === 4) : x.scene === sc)){
       const chg = r.key === 'us10y' && r.changeBp !== undefined ? `${usSign(r.changeBp, 1)}bp` : usSign(r.change);
-      rows.push(`<tr><td>${autoEsc(r.name)}</td><td class="num">${r.error ? '－' : usFmt(r.value, r.key === 'usdjpy' || r.key === 'us10y' ? 3 : 2)}${r.unit === '%' ? '%' : ''}</td><td class="num ${usCls(r.pct)}">${r.error ? autoEsc(r.error) : chg + '（' + usPct(r.pct) + '）'}</td><td class="mut">${r.error ? '' : (usFixed(r.key) ? '確定・' : '取引中・')}${r.asOf === 'latest' ? `最新（日本時間 ${autoEsc(r.time || '')}）・` : r.asOf === 'close' && r.prevTime ? '米国の取引終了時点・' : ''}${autoEsc(r.source || '')}${r.note ? '・' + autoEsc(r.note) : ''}</td></tr>`);
+      rows.push(`<tr><td>${autoEsc(r.name)}</td><td class="num">${r.error ? '－' : usFmt(r.value, r.key === 'usdjpy' || r.key === 'us10y' ? 3 : 2)}${r.unit === '%' ? '%' : ''}</td><td class="num ${usCls(r.pct)}">${r.error ? autoEsc(r.error) : chg + '（' + usPct(r.pct) + '）'}</td><td>${r.error ? '' : (w => `${autoEsc(w.at)}${w.base ? `<br><span class="mut">比べた値：${autoEsc(w.base)}</span>` : ''}`)(usWhen(r))}</td><td class="mut">${r.error ? '' : (usFixed(r.key) ? '確定・' : '取引中・')}${autoEsc(r.source || '')}${r.note ? '・' + autoEsc(r.note) : ''}</td></tr>`);
     }
   }
   const c = US.cal;
   const calNote = c ? `休みのカレンダー：${autoEsc(c.until || '')} まで（米国＝${autoEsc((c.sources || {}).usHolidays || '')}・日本＝${autoEsc((c.sources || {}).jpHolidays || '')}・祝日取引＝${autoEsc((c.sources || {}).holidayTrading || '')}）${(c.errors || []).length ? '　⚠ ' + autoEsc(c.errors.join(' / ')) : ''}` : '⚠ 休みのカレンダーが取れていません（土日だけで判定しています）';
-  el.innerHTML = `<table class="us-tbl">${rows.join('')}</table><div class="mut" style="margin-top:4px;">「確定」＝取った時点で取引が止まっている値（台本で数字を読んでよい）。「取引中」＝動いている可能性がある値（台本では方向と％だけ）。${calNote}</div>`;
+  el.innerHTML = `<table class="us-tbl"><tr><th>名前</th><th>値</th><th>前日比</th><th>いつの値（日本時間）</th><th>状態・取得先</th></tr>${rows.join('')}</table><div class="mut" style="margin-top:4px;">「確定」＝取った時点で取引が止まっている値（台本で数字を読んでよい）。「取引中」＝動いている可能性がある値（台本では方向と％だけ）。${calNote}</div>`;
 }
 
 function usRenderEarnings(){
