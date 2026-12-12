@@ -436,7 +436,7 @@ function usRenderReport(){
   if(extraE.length) notes.push(`決算一覧に無いので使わない銘柄（決算）：${extraE.join('・')}`);
   if(extraN.length) notes.push(`個別株ニュースの候補に無いので使わない銘柄：${extraN.join('・')}`);
   if(p.stockNews.length > 5) notes.push(`個別株が ${p.stockNews.length} 件あります（先頭の5件を使います）`);
-  if(ai.length) notes.push('AI が補った実績：' + ai.map(r => `${r.symbol}（${r.aiFilled.join('・')}・${r.actualSource ? `<a href="${autoEsc(r.actualSource)}" target="_blank" rel="noopener">出典</a>` : '出典なし'}）`).join('、'));
+  if(ai.length) notes.push('AI が補った実績：' + ai.map(r => `${r.symbol}（${r.aiFilled.join('・')}${r.actualSource ? `・<a href="${autoEsc(r.actualSource)}" target="_blank" rel="noopener">出典</a>` : ''}）`).join('、'));
   if(miss.length) notes.push('実績が無い銘柄（天気は「－」）：' + miss.map(r => r.symbol).join('、'));
   el.innerHTML = `<div class="us-rep">
     ${notes.length ? `<div class="us-warn">${notes.join('<br>')}</div>` : ''}
@@ -852,7 +852,7 @@ async function usVidMountNow(force){
     },
     onChange: (st) => { const o = usVidLoad() || {}; o.settings = st; usVidSave(o); },
     importBgm: typeof ssgBgmImport === 'function' ? ssgBgmImport : null,
-    voiceCalls: 2,   // 読み上げは2回に分けて作る（2026-11-16 すみぽん「台本は2分割で生成」。前は1回でまとめて作っていた。台本が1分ぶんより短いときは1回）
+    voiceCalls: 1,   // 読み上げは1回でまとめて作る（2026-12-12 すみぽん「米国版は一回で全部つくって。そんなに長い音声にならん」。前は2回に分けていた）
     exportEl: document.getElementById('usVidExport'),
     exportElPortrait: document.getElementById('usVidExportV'),
     exportButton: { className: 'btn-sm', labels: ['🎬 横動画', '🎬 縦動画'] },

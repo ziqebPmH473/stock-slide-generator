@@ -268,7 +268,7 @@ const US_COLLECT_PROMPT = `{{date}}（米国東部時間）の米国株式市場
 ・{{prev}}の米国の取引終了（米国東部時間 16:00）から、{{date}}の取引終了（米国東部時間 16:00）までに出たものに限る。
 ・1社（または当事者の数社）だけの材料は、ここではなく「２．個別株の材料」に書く。
 ・他社・業界の出来事が複数の銘柄に波及した話は、ここに書く。
-・title は全角30文字以内、detail は全角90文字以内。date にそのニュースが出た日（米国東部時間、YYYY-MM-DD）。source に出典の URL。
+・title は全角30文字以内、detail は全角90文字以内。date にそのニュースが出た日（米国東部時間、YYYY-MM-DD）。
 
 ２．個別株の材料（stockNews：最大5銘柄）
 ・【個別株ニュースの候補】の中から選ぶ（候補に無い銘柄は選ばない。候補はツールが時価総額と値動きで絞ってあり、決算一覧の銘柄は入っていない）。
@@ -280,7 +280,7 @@ const US_COLLECT_PROMPT = `{{date}}（米国東部時間）の米国株式市場
 ・候補の中では、値動きの大きい銘柄（±10%以上）を優先する。5銘柄に満たなければ、ある分だけでよい（候補が無い・材料が確認できない日は空 [] でよい）。
 ・「市場全体の調整」「理由は不明」などのあいまいな記載は禁止。
 ・「１．市場全体のニュース」と内容を重ねない。その銘柄自身の話は個別株の材料に、ほかの銘柄への波及は市場全体のニュースに書き分ける。
-・headline は全角20文字以内で、何があったか（材料）を書く。detail は全角40文字以内で、その材料の中身と、なぜ株価が動いたかを書く。date に材料が出た日（米国東部時間、YYYY-MM-DD）。source に出典の URL。
+・headline は全角20文字以内で、何があったか（材料）を書く。detail は全角40文字以内で、その材料の中身と、なぜ株価が動いたかを書く。date に材料が出た日（米国東部時間、YYYY-MM-DD）。
 
 ３．決算一覧の銘柄のコメントと見通し（earnings：【決算一覧に載せる銘柄】のすべて）
 ・載せる銘柄はツールが選んである。【決算一覧に載せる銘柄】のすべてについて、同じ順で書く（選び直さない・足さない・減らさない）。
@@ -293,11 +293,11 @@ const US_COLLECT_PROMPT = `{{date}}（米国東部時間）の米国株式市場
   - 比べるのは「会社の見通し」と「同じ期間の市場予想（コンセンサス）」の1つだけ。前回の見通しからの引き上げ・引き下げでは決めない。
   - guidancePeriod：見通しの期間（"次の四半期" または "通期"）。両方あれば次の四半期を使う。
   - guidanceMetric："売上" か "EPS"（両方あれば売上）。guidanceValue：会社の見通し（幅があれば中央値）。guidanceConsensus：同じ期間・同じ項目の市場予想。売上はドル単位の数値、EPS はドル。
-  - guidanceSource：見通しの数字の出典 URL（会社の決算発表・IR を優先）。見通しを出していない・市場予想が分からない場合は、guidanceValue・guidanceConsensus を null にする（推測で埋めない）。
+  - 見通しの数字は、会社の決算発表・IR を優先して拾う。見通しを出していない・市場予想が分からない場合は、guidanceValue・guidanceConsensus を null にする（推測で埋めない）。
 ・【決算一覧に載せる銘柄】で「実績なし」と書いた銘柄だけ、会社の決算発表（プレスリリース・SEC の 8-K・IR ページ）から実績を拾う。ニュース記事やまとめサイトの数字は使わない。
   - EPS は調整後（Non-GAAP）を使う。会社が調整後を出していなければ GAAP を使い、epsBasis に "GAAP" と書く。
   - 売上はドル単位の数値で書く（例：185億2000万ドルなら 18520000000）。
-  - actualSource に出典の URL を必ず付ける。拾えなければ null のまま（推測で埋めない）。
+  - 拾えなければ null のまま（推測で埋めない）。
   - 実績が入っている銘柄は epsActual・revenueActual を null のままにする。
 
 ４．銘柄名
@@ -305,9 +305,9 @@ const US_COLLECT_PROMPT = `{{date}}（米国東部時間）の米国株式市場
 
 【出力】次の形の JSON だけを出力してください。
 {
-  "marketNews": [ { "title": "", "detail": "", "date": "YYYY-MM-DD", "source": "URL" } ],
-  "stockNews": [ { "symbol": "ティッカー", "nameJa": "", "headline": "", "detail": "", "date": "YYYY-MM-DD", "source": "URL" } ],
-  "earnings": [ { "symbol": "ティッカー", "nameJa": "", "comment": "", "guidancePeriod": "次の四半期|通期", "guidanceMetric": "売上|EPS", "guidanceValue": null, "guidanceConsensus": null, "guidanceSource": "URL", "epsActual": null, "revenueActual": null, "epsBasis": "調整後|GAAP", "actualSource": "URL" } ]
+  "marketNews": [ { "title": "", "detail": "", "date": "YYYY-MM-DD" } ],
+  "stockNews": [ { "symbol": "ティッカー", "nameJa": "", "headline": "", "detail": "", "date": "YYYY-MM-DD" } ],
+  "earnings": [ { "symbol": "ティッカー", "nameJa": "", "comment": "", "guidancePeriod": "次の四半期|通期", "guidanceMetric": "売上|EPS", "guidanceValue": null, "guidanceConsensus": null, "epsActual": null, "revenueActual": null, "epsBasis": "調整後|GAAP" } ]
 }
 
 【ツールが取得したデータ】
@@ -634,7 +634,7 @@ function usCollectPrompt(){
 function usFactCheckPrompt(report){
   const base = usCollectPrompt().replace(typeof AP_CODEBLOCK_NOTE === 'string' ? AP_CODEBLOCK_NOTE : '', '');
   if(!base) return '';
-  return `以下のレポートは、以下の指示でAIが生成したものです。\nレポートのファクトチェックを行い、誤っている個所と指示に沿っていない箇所のみを指摘してください。\n指摘は件数が多くても構わないので、すべて指摘してください。\n指摘がある場合には、指摘箇所、指摘内容、修正後内容を記載してください。\nレイアウトや出力形式に関する指摘は不要です。\n\n--指示--\n${base}\n\n--レポート--\n\n${String(report || '').trim()}`;
+  return `以下のレポートは、以下の指示でAIが生成したものです。\nレポートのファクトチェックを行い、誤っている個所と指示に沿っていない箇所のみを指摘してください。\n指摘は件数が多くても構わないので、すべて指摘してください。\n指摘がある場合には、指摘箇所、指摘内容、修正後内容を記載してください。\nレイアウトや出力形式に関する指摘は不要です。\n出典の URL は確認しなくてよいです（使わないため）。URL の誤り・不足は指摘しないでください。\n\n--指示--\n${base}\n\n--レポート--\n\n${String(report || '').trim()}`;
 }
 // サムネ案・X投稿文の AI の答え → { thumb, x, q }（q は締めの問い。2026-11-21 すみぽん。本文の後ろ・末尾のハッシュタグの前につなげる）
 function usSnsFromAnswer(text){
