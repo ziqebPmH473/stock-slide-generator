@@ -388,6 +388,7 @@ function usRenderEarnings(){
   const s = usSettings();
   const note = [`決算 ${e.totalReports || 0} 件のうち、候補 ${rows.length} 件（時価総額 ${Math.round(s.mcap * 10)}億ドル以上と、必ず載せる銘柄）。載せるのは ${picked} 件：必ず載せる銘柄・時価総額 ${Math.round(s.bigCap * 10)}億ドル以上・値動き ±${s.earnMove}%以上（引け後は時間外）を、値動きの大きい順に最大 ${usMaxEarn()} 件（⚙設定で変えられます）`];
   if(!e.finnhub) note.push('⚠ Finnhub が使えないため、売上と EPS の実績・寄り前／引け後が入っていません');
+  if((e.excludedJpAdr || []).length) note.push(`日本株の ADR は外しています（${e.excludedJpAdr.map(autoEsc).join('・')}）。載せるときは ⚙設定の「必ず載せる銘柄」に入れてください`);
   el.innerHTML = `<div class="mut" style="margin:4px 0;">${note.join('<br>')}</div><div class="us-scroll"><table class="us-tbl">${head}${body}</table></div>`;
 }
 

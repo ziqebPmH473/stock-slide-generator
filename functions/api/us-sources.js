@@ -261,6 +261,24 @@ export function weatherOf(act, est, kind, th = DEFAULT_TH) {
 }
 
 // ---------- 決算 ----------
+// 日本株の ADR は決算一覧に載せない（2026-12-12 すみぽん）。国は Finnhub の会社情報（profile2 の country）で見る。
+// 国は変わらないので R2 の common/us-country.json に控え、控えに無い銘柄だけ取る（Cloudflare の外への取得の回数に上限があるので、1回に COUNTRY_NEW まで）
+const COUNTRY_KEY = "common/us-country.json", COUNTRY_NEW = 12;
+async function countriesOf(symbols, env, key, errors) {
+  let cache = {};
+  try { const o = env && env.STATE ? await env.STATE.get(COUNTRY_KEY) : null; if (o) cache = (await o.json()) || {}; } catch (e) {}
+  const need = symbols.filter((s) => !(s in cache)).slice(0, COUNTRY_NEW);
+  if (key && need.length) {
+    const got = await Promise.all(need.map((s) => getJson(`https://finnhub.io/api/v1/stock/profile2?symbol=${encodeURIComponent(s)}&token=${encodeURIComponent(key)}`).then((d) => (d && typeof d === "object" ? String(d.country || "") : null)).catch(() => null)));
+    let changed = false;
+    need.forEach((s, i) => { if (got[i] !== null) { cache[s] = got[i]; changed = true; } });
+    if (changed && env && env.STATE) await env.STATE.put(COUNTRY_KEY, JSON.stringify(cache), { httpMetadata: { contentType: "application/json" } }).catch(() => {});
+  }
+  const unknown = symbols.filter((s) => !(s in cache));
+  if (unknown.length && key) errors.push(`国が分からない決算の銘柄があります（${unknown.slice(0, 5).join("・")}${unknown.length > 5 ? " ほか" : ""}。日本株の ADR か確かめられないので、そのまま載せています。次の取得で確かめます）`);
+  return cache;
+}
+
 async function nasdaqDay(date) {
   const d = await getJson(`https://api.nasdaq.com/api/calendar/earnings?date=${date}`, { Accept: "application/json, text/plain, */*" });
   const rows = (d && d.data && d.data.rows) || [];
@@ -357,6 +375,10 @@ async function partEarnings({ target, prev, env, must, minCap, max, th }) {
   const total = list.length;
   list = list.filter((r) => r.must || (r.mcap !== null && r.mcap !== undefined && r.mcap >= minCap));
   list.sort((a, b) => (b.must - a.must) || ((b.mcap || 0) - (a.mcap || 0)));
+  // 日本株の ADR を外す（必ず載せる銘柄に入れたものは残す）
+  const cc = await countriesOf(list.filter((r) => !r.must).slice(0, 60).map((r) => r.symbol), env, key, errors);
+  const jpAdr = list.filter((r) => !r.must && cc[r.symbol] === "JP").map((r) => r.symbol);
+  if (jpAdr.length) list = list.filter((r) => !jpAdr.includes(r.symbol));
   // Cloudflare の外への取得の回数に上限（無料は1回の呼び出しで50）があるので、
   // 値動きは時価総額の大きい順に60銘柄まで（日足は20銘柄ずつまとめて取る）、時間外の5分足は当日の引け後の25銘柄まで
   const PRICE_LIMIT = 60, AH_LIMIT = 25;
@@ -407,7 +429,7 @@ async function partEarnings({ target, prev, env, must, minCap, max, th }) {
 
   return {
     ok: true, targetDate: target, prevDate: prev, finnhub: !!fh, thresholds: th, minCap, totalReports: total,
-    rows: out, missingActual: out.filter((r) => r.picked && r.eps.actual === null).map((r) => r.symbol), errors,
+    rows: out, missingActual: out.filter((r) => r.picked && r.eps.actual === null).map((r) => r.symbol), excludedJpAdr: jpAdr, errors,
   };
 }
 

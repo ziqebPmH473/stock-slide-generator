@@ -2450,6 +2450,8 @@ function autoPlaceBlocks(full){
   if(full && typeof vidHandle!=='undefined' && vidHandle) vidPlaceInPanel();
 }
 function switchTab(name){
+  // リロードしたときは、開いていたタブに戻す（2026-12-12 すみぽん「間違えて違うタブを操作しかねない」）。sessionStorage なので、閉じて開き直す・新しいタブでは全自動版
+  try{ sessionStorage.setItem('ssg_openTab', name); }catch(e){}
   // AI用タブ（2026-11-14）：週間まとめと同じく表示だけ切り替える（全自動版の部品の置き場所はそのまま）
   const ai = name === 'ai';
   const aiPanel = document.getElementById('tabAiDesk'), aiBtn = document.getElementById('tabBtnAi');
@@ -2633,6 +2635,7 @@ function autoInitSteps(){
 function autoStep(k){
   autoInitSteps();
   window.__autoStepK = k;
+  try{ sessionStorage.setItem('ssg_openStep', k); }catch(e){}
   document.querySelectorAll('#tabAuto .astep').forEach(function(c){ c.classList.toggle('current', c.dataset.astep===k); });
   document.querySelectorAll('#autoPills .astep-pill').forEach(function(p){ p.classList.toggle('active', p.dataset.k===k); });
   window.scrollTo(0, 0);
@@ -4695,7 +4698,16 @@ autoInitDict();
 ['autoBaseDate','apBaseDate'].forEach(id=>{ const el=document.getElementById(id); if(el) el.addEventListener('change', ()=>{ thumbLoadMoves(); }); });
 setTimeout(()=>{ thumbLoadMoves(); }, 0);
 try{ const k=localStorage.getItem(SSG_PREFIX+'restoreStep'); if(k){ localStorage.removeItem(SSG_PREFIX+'restoreStep'); window.__autoStepK=k; } }catch(e){}   // 「取込」の直後は、出力したときに開いていた工程へ
-switchTab('full');   // 初期表示を全自動版にする
+// 初期表示は全自動版。リロードのときは開いていたタブと工程（2026-12-12 すみぽん）
+(function(){
+  let tab = 'full';
+  try{
+    const t = sessionStorage.getItem('ssg_openTab'), k = sessionStorage.getItem('ssg_openStep');
+    if(t && document.getElementById('tabBtn' + ({ full:'Full', us:'Us', weekly:'Weekly', ai:'Ai', auto:'Auto', manual:'Manual' })[t])) tab = t;
+    if(k && !window.__autoStepK) window.__autoStepK = k;
+  }catch(e){}
+  switchTab(tab);
+})();
 // ==================== アカウントの制限：使えないボタンをグレーにして押せなくする（2026-11-14）====================
 // ・/api/admin?me=1 が、自分にかかっている制限（止めたボタン・1日の上限・時間帯）と今日の回数を返す。管理者・制限なしの人は limits が null（何もしない）。
 // ・ボタンの名前は、回数を数えるのと同じ決め方（data-btn、無ければ表示の文字。先頭の ssgBtn）。
