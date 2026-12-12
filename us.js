@@ -553,7 +553,7 @@ const US_COLLECT_PROMPT = `{{date}}（米国東部時間）の米国株式市場
 
 １．市場全体のニュース（marketNews：3〜5本）
 ・{{date}}の米国株式市場全体に影響したニュース（経済指標、FRB・金利、政策、地政学、主要企業の動きなど）。
-・{{date}}の米国の取引終了（米国東部時間 16:00）までに出たものに限る。
+・{{prev}}の米国の取引終了（米国東部時間 16:00）から、{{date}}の取引終了（米国東部時間 16:00）までに出たものに限る。
 ・1社（または当事者の数社）だけの材料は、ここではなく「２．個別株の材料」に書く。
 ・他社・業界の出来事が複数の銘柄に波及した話は、ここに書く。
 ・title は全角30文字以内、detail は全角90文字以内。source に出典の URL。
@@ -561,6 +561,7 @@ const US_COLLECT_PROMPT = `{{date}}（米国東部時間）の米国株式市場
 ２．個別株の材料（stockNews：最大5銘柄）
 ・【個別株ニュースの候補】の中から選ぶ（候補に無い銘柄は選ばない。候補はツールが時価総額と値動きで絞ってあり、決算一覧の銘柄は入っていない）。
 ・選ぶのは、値動きの理由になった材料が具体的に確認できた銘柄だけ（プレスリリース、決算発表、投資判断や目標株価の変更、M&A、受注、規制・訴訟など）。理由が確認できない銘柄、{{date}}より1週間以上前の材料しかない銘柄は載せない。除外した銘柄には一切触れない。
+・材料は{{date}}の取引終了（米国東部時間 16:00）までに出たものに限る。ただし（時間外）と付いた銘柄は、引け後に出た材料でよい。
 ・理由にするのは、その銘柄自身が当事者になった出来事だけ。当事者が複数社いる出来事は、当事者の各社に書いてよい。
 ・他社・業界・市場全体の出来事が波及しただけの銘柄（親会社・子会社の出来事、業界全体への投資判断の変更を含む）は載せない。こうした波及の話は「１．市場全体のニュース」に書く。
 ・同じ出来事を、当事者でない複数の銘柄の材料にしない。
@@ -602,7 +603,7 @@ const US_COLLECT_PROMPT = `{{date}}（米国東部時間）の米国株式市場
 
 function usCollectPromptText(){
   if(!US.data){ alert('先に「データ取得」を押してください'); return ''; }
-  return US_COLLECT_PROMPT.replace(/\{\{date\}\}/g, usDateJa(US.data.targetDate)).replace(/\{\{max\}\}/g, usMaxEarn()).replace('{{data}}', usDataText()) + (typeof AP_CODEBLOCK_NOTE === 'string' ? AP_CODEBLOCK_NOTE : '');
+  return US_COLLECT_PROMPT.replace(/\{\{date\}\}/g, usDateJa(US.data.targetDate)).replace(/\{\{prev\}\}/g, US.data.prevDate ? usDateJa(US.data.prevDate) : '前営業日').replace(/\{\{max\}\}/g, usMaxEarn()).replace('{{data}}', usDataText()) + (typeof AP_CODEBLOCK_NOTE === 'string' ? AP_CODEBLOCK_NOTE : '');
 }
 function usCopyCollect(btn){ const t = usCollectPromptText(); if(t){ autoClip(t, btn); usStep('2'); } }
 
