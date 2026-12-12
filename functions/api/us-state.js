@@ -152,35 +152,43 @@ export async function onRequestPut(context) {
     let body;
     try { body = await request.json(); } catch (e) { return json({ ok: false, error: "内容を読み取れませんでした" }, 400); }
     if (!body || typeof body.doc !== "object" || !body.doc) return json({ ok: false, error: "作業の形が違います" }, 400);
-    // 中身が何も無い作業は保存しない（2026-11-14）
-    if (amount(body.doc) === 0) return json({ ok: false, empty: true, error: "中身が無いので保存しません" }, 422);
-    const curObj = await bucket.get(`us/${date}/state.json`);
-    const cur = curObj ? await curObj.json() : null;
-    const have = cur ? Number(cur.rev) || 0 : 0;
-    if (!body.force && have !== (Number(body.baseRev) || 0)) return json({ ok: false, conflict: true, rev: have, updatedAt: cur && cur.updatedAt }, 409);
-    // 前の作業より大きく減る（半分以下になる）保存は、allowShrink が無ければ上書きしない（前の作業はサーバーに残る）
-    if (cur && !body.allowShrink) {
-      const curAmount = amount(cur.doc), newAmount = amount(body.doc);
-      if (curAmount > 0 && newAmount <= Math.floor(curAmount / 2)) return json({ ok: false, shrink: true, curAmount, newAmount, rev: have, updatedAt: cur.updatedAt }, 409);
-    }
-    const now = new Date().toISOString();
-    const rev = have + 1;
-    await bucket.put(`us/${date}/state.json`, JSON.stringify({ v: 1, date, rev, updatedAt: now, mark: body.mark === "fetch" ? "fetch" : "", doc: body.doc }), {
-      httpMetadata: { contentType: "application/json" },
-      customMetadata: { rev: String(rev), updatedAt: now },
-    });
-    await rotate(bucket, date, cur, { force: !!body.force, allowShrink: !!body.allowShrink, mark: body.mark === "fetch" ? "fetch" : "" });   // 前の作業を前の版に残す（2026-11-16）
-    // 作業の中の音声の一覧に無くなった音声を消す
-    const keepAudio = new Set(Object.keys((body.doc && body.doc.audio) || {}).map((k) => `us/${date}/audio/${k}`));
-    const olds = (await listAll(bucket, `us/${date}/audio/`)).map((o) => o.key).filter((k) => !keepAudio.has(k));
-    if (olds.length) await bucket.delete(olds);
-    // 新しい順で KEEP_DAYS 日より前の日を消す
-    for (const d of (await days(bucket)).slice(KEEP_DAYS)) {
-      const keys = (await listAll(bucket, `us/${d.date}/`)).map((o) => o.key);
-      for (let i = 0; i < keys.length; i += 1000) await bucket.delete(keys.slice(i, i + 1000));
-    }
-    return json({ ok: true, rev, updatedAt: now });
+    const r = await putUsState(bucket, date, body);
+    return json(r.body, r.status);
   } catch (e) {
     return json({ ok: false, error: String(e && e.message ? e.message : e) }, 500);
   }
+}
+
+// 作業を置く（画面の PUT と dot の入口（functions/_shared/bot-ops-us.js）で同じ。2026-12-12）。
+// body = { doc, baseRev, force, allowShrink, mark }。戻り値 { status, body }
+const res = (body, status = 200) => ({ status, body });
+export async function putUsState(bucket, date, body) {
+  // 中身が何も無い作業は保存しない（2026-11-14）
+  if (amount(body.doc) === 0) return res({ ok: false, empty: true, error: "中身が無いので保存しません" }, 422);
+  const curObj = await bucket.get(`us/${date}/state.json`);
+  const cur = curObj ? await curObj.json() : null;
+  const have = cur ? Number(cur.rev) || 0 : 0;
+  if (!body.force && have !== (Number(body.baseRev) || 0)) return res({ ok: false, conflict: true, rev: have, updatedAt: cur && cur.updatedAt }, 409);
+  // 前の作業より大きく減る（半分以下になる）保存は、allowShrink が無ければ上書きしない（前の作業はサーバーに残る）
+  if (cur && !body.allowShrink) {
+    const curAmount = amount(cur.doc), newAmount = amount(body.doc);
+    if (curAmount > 0 && newAmount <= Math.floor(curAmount / 2)) return res({ ok: false, shrink: true, curAmount, newAmount, rev: have, updatedAt: cur.updatedAt }, 409);
+  }
+  const now = new Date().toISOString();
+  const rev = have + 1;
+  await bucket.put(`us/${date}/state.json`, JSON.stringify({ v: 1, date, rev, updatedAt: now, mark: body.mark === "fetch" ? "fetch" : "", doc: body.doc }), {
+    httpMetadata: { contentType: "application/json" },
+    customMetadata: { rev: String(rev), updatedAt: now },
+  });
+  await rotate(bucket, date, cur, { force: !!body.force, allowShrink: !!body.allowShrink, mark: body.mark === "fetch" ? "fetch" : "" });   // 前の作業を前の版に残す（2026-11-16）
+  // 作業の中の音声の一覧に無くなった音声を消す
+  const keepAudio = new Set(Object.keys((body.doc && body.doc.audio) || {}).map((k) => `us/${date}/audio/${k}`));
+  const olds = (await listAll(bucket, `us/${date}/audio/`)).map((o) => o.key).filter((k) => !keepAudio.has(k));
+  if (olds.length) await bucket.delete(olds);
+  // 新しい順で KEEP_DAYS 日より前の日を消す
+  for (const d of (await days(bucket)).slice(KEEP_DAYS)) {
+    const keys = (await listAll(bucket, `us/${d.date}/`)).map((o) => o.key);
+    for (let i = 0; i < keys.length; i += 1000) await bucket.delete(keys.slice(i, i + 1000));
+  }
+  return res({ ok: true, rev, updatedAt: now });
 }

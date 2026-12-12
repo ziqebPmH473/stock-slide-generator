@@ -77,7 +77,7 @@ export async function saveDay(bucket, date, man, ls, opts = {}) {
 
 // 銘柄一覧：サーバーに取り込んだもの（全アカウント共通）があればそれ、無ければ同梱の meigara-dict.js（画面と同じ順）
 let dictCache = null;
-async function loadDict(env, origin) {
+export async function loadDict(env, origin) {
   if (dictCache && Date.now() - dictCache.at < 10 * 60 * 1000) return dictCache.dict;
   let dict = null;
   try {

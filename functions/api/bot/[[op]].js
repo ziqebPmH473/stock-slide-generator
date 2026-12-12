@@ -11,6 +11,9 @@
  *   POST /api/bot/press?date=D         … 画面のボタンを押す（2026-12-03）。本文は JSON { button, group?, text?, noIssues?, baseRev, requestId }
  *                                        button は画面のボタンの名前（例：① データ取得・📋 ChatGPT分析プロンプト）。処理は functions/_shared/bot-ops.js、
  *                                        プロンプトの組み立ては画面と同じ assets/ssg-core.js。権限（管理画面の「使う」・上限）はボタンの名前で効く。
+ *                                        button が「米国版 」で始まるものは米国版（2026-12-12）：date は米国の対象日（取引が終わっている直近の米国の取引日）、
+ *                                        処理は functions/_shared/bot-ops-us.js、組み立ては assets/us-core.js、保存は dot の us/<日付>/state.json。
+ *   GET  /api/bot/us-day[?date=D]      … 米国版の dot の保存の D の様子（date が無ければ直近の米国の取引日。版 rev・進み具合・場面ごとの台本）
  *
  * ・認証は functions/_shared/bot.js（Access のサービストークン）。人のログインでは使えない。
  * ・書けるのは dot の保存先（u/chatgpt-dot/）の、日本時間の今日の日、決まった欄だけ。ほかのアカウント・前の日には書かない。
@@ -23,6 +26,7 @@ import { scoped } from "../../_shared/store.js";
 import { jstDate } from "../../_shared/acl.js";
 import { putManifest } from "../state.js";
 import { press as pressButton, flowSummary, scenesOf, Stop } from "../../_shared/bot-ops.js";
+import { usPress, isUsButton, usToday, readUsDay, usFlowSummary, usScenesOf } from "../../_shared/bot-ops-us.js";
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const REQ_RE = /^[A-Za-z0-9_-]{8,64}$/;
@@ -78,7 +82,21 @@ export async function onRequest(context) {
 
   try {
     if (op === "whoami" && request.method === "GET") {
-      return done({ ok: true, owner: BOT_OWNER, today, writable: WRITABLE });
+      const us = await usToday({ env, origin: url.origin }).catch(() => null);
+      return done({ ok: true, owner: BOT_OWNER, today, usDate: us ? us.date : null, writable: WRITABLE });
+    }
+    // 米国版の様子（2026-12-12）。date が無ければ、取引が終わっている直近の米国の取引日
+    if (op === "us-day" && request.method === "GET") {
+      const us = await usToday({ env, origin: url.origin });
+      const d = date || us.date;
+      if (!DATE_RE.test(d)) return done({ ok: false, error: "date=YYYY-MM-DD を付けてください" }, 400);
+      const r = await readUsDay(bucket, d);
+      if (!r.doc) return done({ ok: true, market: "us", date: d, usDate: us.date, exists: false, rev: 0 });
+      const st = r.doc.state || {}, data = st.data || {};
+      return done({ ok: true, market: "us", date: d, usDate: us.date, exists: true, rev: r.rev, updatedAt: r.updatedAt, fetchedAt: data.fetchedAt || null, targetDate: data.targetDate || null,
+        chars: { report: (st.report || "").length, script: (st.script || "").length, snsThumb: (st.snsThumb || "").length, snsX: (st.snsX || "").length },
+        script: st.script || "", snsThumb: st.snsThumb || "", snsX: st.snsX || "",
+        headline: (r.doc.video && r.doc.video.data && r.doc.video.data.headline) || "", scenes: usScenesOf(r.doc.video), flow: usFlowSummary(r.doc) });
     }
     if (op === "sample-image" && request.method === "GET") {
       if (!env.ASSETS) return done({ ok: false, error: "画像を読めません" }, 500);
@@ -155,9 +173,10 @@ export async function onRequest(context) {
     }
 
     if (op === "press" && request.method === "POST") {
-      // 書けるのは日本時間の今日だけ（前の日の作業を書き換えない）
-      if (date !== today && !(env.BOT_DEV_LOCAL === "1" && auth.client === "local-dev")) return done({ ok: false, error: `押せるのは今日（${today}）の作業だけです` }, 403);
       const b = pressBody || {};
+      const us = isUsButton(b.button);
+      // 書けるのは日本時間の今日だけ（前の日の作業を書き換えない）。米国版は米国の対象日（bot-ops-us.js で確かめる）
+      if (!us && date !== today && !(env.BOT_DEV_LOCAL === "1" && auth.client === "local-dev")) return done({ ok: false, error: `押せるのは今日（${today}）の作業だけです` }, 403);
       const reqId = String(b.requestId || "");
       if (typeof b.button !== "string" || !b.button) return done({ ok: false, error: "button（画面のボタンの名前）を付けてください" }, 400);
       if (!Number.isInteger(b.baseRev) || b.baseRev < 0) return done({ ok: false, error: "baseRev（直前に見た版）を付けてください" }, 400);
@@ -174,7 +193,9 @@ export async function onRequest(context) {
       let r;
       try {
         const dev = env.BOT_DEV_LOCAL === "1" && auth.client === "local-dev";
-        r = await pressButton({ env, origin: url.origin, bucket, date, today: dev ? date : today }, { button: b.button, group: b.group, text: b.text, noIssues: b.noIssues, baseRev: b.baseRev, image: b.image, imageName: b.imageName });
+        r = us
+          ? await usPress({ env, origin: url.origin, bucket, date, dev }, { button: b.button, text: b.text, noIssues: b.noIssues, baseRev: b.baseRev })
+          : await pressButton({ env, origin: url.origin, bucket, date, today: dev ? date : today }, { button: b.button, group: b.group, text: b.text, noIssues: b.noIssues, baseRev: b.baseRev, image: b.image, imageName: b.imageName });
       } catch (e) {
         if (e instanceof Stop) return done(Object.assign({ ok: false, error: e.message }, e.extra), e.status);
         throw e;

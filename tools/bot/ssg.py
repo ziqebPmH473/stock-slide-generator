@@ -17,6 +17,15 @@ dot（ChatGPT）がツールのボタンを押すための道具（2026-12-03）
   python3 tools/bot/ssg.py times                                   … 取得したデータの各ページの日時（画面の「📅 12/03 15:52」）
   python3 tools/bot/ssg.py show autoSnsX                           … 欄の中身を表示（autoSlideText・autoSnsThumb など）
 
+  米国版（2026-12-12）：ボタンの名前が「米国版 」で始まるものは米国版の作業（日付は取引が終わっている直近の米国の取引日。自動で決まる）
+  python3 tools/bot/ssg.py us-day                                  … 米国版の dot の保存の様子（版・次に書き戻すもの・回数）
+  python3 tools/bot/ssg.py press "米国版 ① データ取得"
+  python3 tools/bot/ssg.py press "米国版 📋 AI収集プロンプト"      … プロンプトの全文を表示し、prompt.txt にも保存
+  python3 tools/bot/ssg.py press "米国版 📋 貼付（AIのレポート）" --text-file report.json
+  python3 tools/bot/ssg.py press "米国版 📝 記録（FCCKの結果）" --text-file fcck.txt [--no-issues]
+  python3 tools/bot/ssg.py us-script                               … 米国版の台本・サムネ案・X投稿文を表示し、us-script.txt に保存
+  python3 tools/bot/ssg.py us-scenes                               … 米国版の動画の場面ごとの台本を表示し、us-scenes.txt に保存
+
 ・接続先は環境変数 SSG_BOT_BASE、合言葉は SSG_CF_CLIENT_ID / SSG_CF_CLIENT_SECRET（値は表示しない）。
 ・押す前に今の版を読み、その版を baseRev として送る。通信の失敗のやり直しは同じ印（requestId）で送るので二重にならない。
 ・止められたとき（順番違い・休場日・権限・版の食い違い）は理由を出して終了コード 1。
@@ -66,12 +75,19 @@ def fail(msg):
     sys.exit(1)
 
 
-def today_and_day():
+def today_and_day(us=False):
     if not BASE:
         fail("環境変数 SSG_BOT_BASE がありません")
     st, me = call("GET", "whoami")
     if not (st == 200 and me.get("ok")):
         fail(f"dot として通りません（HTTP {st} {me.get('error', '')}）")
+    if us:
+        if not me.get("usDate"):
+            fail("米国の対象日を決められませんでした（休みのカレンダーを読めません）")
+        st, day = call("GET", f"us-day?date={me['usDate']}")
+        if not (st == 200 and day.get("ok")):
+            fail(f"米国版の保存を読めません（HTTP {st} {day.get('error', '')}）")
+        return me["usDate"], day
     st, day = call("GET", f"day?date={me['today']}")
     if not (st == 200 and day.get("ok")):
         fail(f"今日の保存を読めません（HTTP {st} {day.get('error', '')}）")
@@ -85,6 +101,9 @@ def main():
     sub.add_parser("script")
     sub.add_parser("scenes")
     sub.add_parser("times")
+    sub.add_parser("us-day")
+    sub.add_parser("us-script")
+    sub.add_parser("us-scenes")
     sh = sub.add_parser("show")
     sh.add_argument("name")
     p = sub.add_parser("press")
@@ -95,7 +114,28 @@ def main():
     p.add_argument("--image")
     a = ap.parse_args()
 
-    today, day = today_and_day()
+    us = a.cmd.startswith("us-") or (a.cmd == "press" and a.button.startswith("米国版 "))
+    today, day = today_and_day(us)
+    if a.cmd == "us-day":
+        print(json.dumps({k: day.get(k) for k in ("date", "exists", "rev", "updatedAt", "fetchedAt", "chars", "flow")}, ensure_ascii=False, indent=2))
+        return
+    if a.cmd == "us-script":
+        if not day.get("script"):
+            fail("米国版の台本がまだありません（先に「米国版 ② ファクトチェック完了」）")
+        text = f"[台本]\n{day.get('script', '')}\n\n[サムネ案]\n{day.get('snsThumb', '')}\n\n[X投稿文]\n{day.get('snsX', '')}\n\n[冒頭の一言]\n{day.get('headline', '')}"
+        with open("us-script.txt", "w", encoding="utf-8") as f:
+            f.write(text)
+        print(text)
+        return
+    if a.cmd == "us-scenes":
+        sc = day.get("scenes") or []
+        if not sc:
+            fail("米国版の動画の台本がまだありません（先に「米国版 ② ファクトチェック完了」）")
+        text = "\n".join(f"[{x['scene']}]\n{x['text']}" for x in sc)
+        with open("us-scenes.txt", "w", encoding="utf-8") as f:
+            f.write(text)
+        print(text)
+        return
     if a.cmd == "day":
         print(json.dumps({k: day.get(k) for k in ("date", "rev", "updatedAt", "step", "flow")}, ensure_ascii=False, indent=2))
         return
