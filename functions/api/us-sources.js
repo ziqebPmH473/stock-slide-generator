@@ -175,10 +175,14 @@ async function partMarkets(wanted, months) {
   const osaka = !nk.__error ? nk.JNICN : null;
   if (osaka && nkNum(osaka.value) !== null) {
     const v = nkNum(osaka.value);
-    futures = { source: "大阪（夜間）", time: osaka.time, value: v, change: nkNum(osaka.diff), pct: num(osaka.diffPercent) };
+    // 日経の前日比は、前日の日中取引の終値（大引け 15:45）と比べた値（2026-12-12 確認：夜間 58,580・前日比 +820 → 日中終値 57,760）
+    const ch = nkNum(osaka.diff);
+    futures = { source: "大阪（夜間）", time: osaka.time, value: v, change: ch, pct: num(osaka.diffPercent), prevClose: ch === null ? null : round(v - ch, 2), prevLabel: "前日の日中取引の終値" };
   } else if (cme && !cme.error && cme.bars.length) {
     const last = cme.bars[cme.bars.length - 1];
-    futures = { source: "CME", time: jstLabel(cme.meta.regularMarketTime || last.t), value: last.close, note: "大阪の値が取れず CME（シカゴ）の値" };
+    const prev = cme.bars.length >= 2 ? cme.bars[cme.bars.length - 2].close : null;
+    futures = { source: "CME", time: jstLabel(cme.meta.regularMarketTime || last.t), value: last.close, note: "大阪の値が取れず CME（シカゴ）の値",
+      ...(prev ? { change: round(last.close - prev, 2), pct: round((last.close / prev - 1) * 100, 2), prevClose: round(prev, 2), prevLabel: "CME の前日の終値" } : {}) };
   } else {
     errors.push("日経先物：大阪・CME ともに取れませんでした");
   }

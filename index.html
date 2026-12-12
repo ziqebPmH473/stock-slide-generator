@@ -1232,10 +1232,14 @@ Appier G|4180|818|+96|+13.30%
       <button class="btn-sm" data-btn="米国版 動画のデータを作る" onclick="usVidBuild(this)" title="取得データ・レポート・台本から動画の場面を作り直す（AI は呼ばない）">🎬 動画のデータを作る</button>
       <button class="btn-sm" data-btn="米国版 一言・まとめを AI で作る" onclick="usVidScreenAi(this)" title="冒頭に大きく出す一言と、最後のまとめを AI で作る">✍ 一言・まとめを AI で作る</button>
       <span id="usVidStatus" class="mut"></span></div>
+    <div class="auto-row"><strong>サムネの案</strong>
+      <select id="usThumbPick" onchange="usThumbPickChanged()" style="flex:1;min-width:240px;background:var(--bg);border:1px solid var(--border);color:var(--text);padding:4px 6px;border-radius:5px;font-size:12px;min-height:32px;"></select>
+      上段の指数 <select id="usThumbIdx" onchange="usThumbPickChanged()" style="background:var(--bg);border:1px solid var(--border);color:var(--text);padding:4px 6px;border-radius:5px;font-size:12px;min-height:32px;"></select>
+      <span class="mut">④のサムネ案の①〜③から選びます（初期値はおすすめ）。上段の指数の初期値は、S&amp;P500 とナスダックのうち動きの大きいほう。選び直すと、下の文言を手で直していても選んだものに入れ替わります。</span></div>
     <div class="auto-row"><strong>サムネの文言</strong>
       <input id="usThumbText" type="text" onchange="usThumbChanged()" style="flex:1;min-width:240px;" placeholder="上段：中段：下段（*オレンジ* #水色# %黄色%）">
-      <button class="btn-mini" onclick="usThumbReset()" title="手で直した文言を捨てて、初期値に戻す（上段＝NYダウの値動き、中段・下段＝④のサムネ案の最有力）">↺ 初期値</button>
-      <span class="mut">横動画の最初に入れます（空欄なら入れない）。上段はツールが NYダウ の値動きから入れ、中段・下段は④のサムネ案の最有力。</span></div>
+      <button class="btn-mini" onclick="usThumbReset()" title="手で直した文言を捨てて、初期値に戻す（上段＝選んだ指数の値動き、中段・下段＝選んだサムネ案）">↺ 初期値</button>
+      <span class="mut">横動画の最初に入れます（空欄なら入れない）。上段は選んだ指数の値動きからツールが入れ、中段・下段は選んだサムネ案。</span></div>
     <div class="auto-row"><strong>縦サムネ（2段）</strong>
       1段目 <textarea id="usVThumb1" rows="2" onchange="usVThumbChanged()" style="flex:1;min-width:150px;min-height:44px;margin-top:0;"></textarea>
       2段目 <textarea id="usVThumb2" rows="2" onchange="usVThumbChanged()" style="flex:1;min-width:150px;min-height:44px;margin-top:0;"></textarea>
@@ -4366,7 +4370,7 @@ function ssgSyncBoot(){
 
 const VID_KEY = SSG_PREFIX + 'video';
 const VID_SCRIPT = 'assets/kessan-viz.js';
-const VID_SCRIPT_VER = '9c6893f88c';   // 部品の版。kessan-visualizer の npm run to-tse がバンドルの中身から書き換える（変わったときだけブラウザが取り直す）
+const VID_SCRIPT_VER = '9c3789c427';   // 部品の版。kessan-visualizer の npm run to-tse がバンドルの中身から書き換える（変わったときだけブラウザが取り直す）
 let vidHandle = null;
 function vidStatus(msg){ const el=document.getElementById('vidStatus'); if(el) el.textContent=msg||''; }
 function vidLoadSaved(){ try{ return JSON.parse(localStorage.getItem(VID_KEY)||'null'); }catch(e){ return null; } }

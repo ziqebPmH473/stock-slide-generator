@@ -23,15 +23,21 @@ const US_DEFAULT_SET = {
   eu: 3, ed: -1, su: 1, sd: -0.5,   // 天気の幅（％）：EPS の晴れ／雨、売上の晴れ／雨（たたき台）
   hashtags: '#米国株',
 };
-// 場面と台本の区切り（2026-12-12 すみぽん）：日経平均先物は「その他の株価指数」へ移し、ドル円・金利・資産は「その他の値動き」にまとめた
+// 場面と台本の区切り（2026-12-12 すみぽん）：日経平均先物は「その他の株価指数」へ移し、ドル円・金利・資産は「為替・国債・コモディティ」にまとめた
 const US_TAG_OTHERS = 'その他の株価指数';
-const US_TAG_ASSETS = 'その他の値動き';
+const US_TAG_ASSETS = '為替・国債・コモディティ';
 const US_SCRIPT_TAGS = ['オープニング', '米国指数', US_TAG_OTHERS, US_TAG_ASSETS, 'ニュース', '個別株', '決算', 'まとめ'];
 // 前の区切りの名前（保存してある台本を読めるように）
-const US_TAG_ALIAS = { 'その他の指数': US_TAG_OTHERS, '日本への影響・金利・資産': US_TAG_ASSETS };
+const US_TAG_ALIAS = { 'その他の指数': US_TAG_OTHERS, '日本への影響・金利・資産': US_TAG_ASSETS, 'その他の値動き': US_TAG_ASSETS };
 const US_TAG_RE = () => new RegExp('^\\s*[\\[［【]\\s*(' + US_SCRIPT_TAGS.concat(Object.keys(US_TAG_ALIAS)).join('|') + ')\\s*[\\]］】]\\s*$');
 const US_SCENE_LABEL = { 1: '米国3指数', 2: US_TAG_OTHERS, 3: US_TAG_ASSETS };
 const US_EARN_PER_PAGE = 8;
+// 日経平均先物は、前日の先物の終値（大阪は日中取引の終値）と比べる（2026-12-12 すみぽん「前日の日経平均の終値ではなく、前日の引け時の先物と比べる」）
+function usFut(f){
+  if(!f) return null;
+  const chg = usN(f.change);
+  return { chg, pct: usN(f.pct), base: usN(f.prevClose) !== null ? usN(f.prevClose) : (chg !== null ? f.value - chg : null), label: f.prevLabel || (f.source === 'CME' ? 'CME の前日の終値' : '前日の日中取引の終値') };
+}
 
 let US = { data: null, report: '', parsed: null, script: '', snsThumb: '', snsX: '', step: '1' };
 
@@ -334,7 +340,7 @@ function usRenderMarkets(){
     rows.push(`<tr><th colspan="4" class="us-sec">${sc}. ${US_SCENE_LABEL[sc]}</th></tr>`);
     if(sc === 2 && m.nikkeiFutures){
       const f = m.nikkeiFutures;
-      rows.push(`<tr><td>日経先物（${autoEsc(f.source)}）</td><td class="num">${usFmt(f.value, 0)}</td><td class="num ${usCls(f.vsNk225)}">日経平均比 ${usSign(f.vsNk225, 0)}</td><td class="mut">${usFixed('futures') ? '確定' : '取引中'}・${autoEsc(f.time || '')}${f.note ? '・' + autoEsc(f.note) : ''}</td></tr>`);
+      rows.push(`<tr><td>日経先物（${autoEsc(f.source)}）</td><td class="num">${usFmt(f.value, 0)}</td><td class="num ${usCls(usFut(f).chg)}">前日比 ${usSign(usFut(f).chg, 0)}（${usPct(usFut(f).pct)}）</td><td class="mut">${usFixed('futures') ? '確定' : '取引中'}・${autoEsc(f.time || '')}${f.note ? '・' + autoEsc(f.note) : ''}</td></tr>`);
     }
     for(const r of m.markets.filter(x => sc === 3 ? (x.scene === 3 || x.scene === 4) : x.scene === sc)){
       const chg = r.key === 'us10y' && r.changeBp !== undefined ? `${usSign(r.changeBp, 1)}bp` : usSign(r.change);
@@ -528,7 +534,7 @@ function usDataText(opt = {}){
       L.push(`${r.name}：${usFmt(r.value, r.key === 'us10y' ? 3 : 2)}${r.key === 'us10y' ? '%' : ''} ${chg}${r.source === '日経' ? `（${r.time}時点）` : ''}${mark}`);
     }
     const f = m.nikkeiFutures;
-    if(f) L.push(`日経平均先物（${f.source}）：${usFmt(f.value, 0)}円${opt.withAi ? '' : `（${f.time}時点）`}。日経平均の前日終値 ${usFmt(f.nk225Close, 0)}円より ${usSign(f.vsNk225, 0)}円${opt.withAi ? (usFixed('futures') ? '【確定】' : '【取引中】') : ''}`);
+    if(f) L.push(`日経平均先物（${f.source}）：${usFmt(f.value, 0)}円${opt.withAi ? '' : `（${f.time}時点）`}。${usFut(f).label} ${usFmt(usFut(f).base, 0)}円より ${usSign(usFut(f).chg, 0)}円（${usPct(usFut(f).pct)}）${opt.withAi ? (usFixed('futures') ? '【確定】' : '【取引中】') : ''}`);
   }
   // 決算はツールが決まりで選んだ銘柄だけ（収集プロンプトでは AI の答えを混ぜない）
   const rows = opt.withAi ? usPickedEarn() : usEarnRows(false).filter(r => r.picked).sort((a, b) => a.aiRank - b.aiRank);
@@ -737,8 +743,8 @@ function usScriptPrompt(){
 【構成】
 0.オープニング（その日の米国市場で何が起きたかを、1文で言い切る）
 1.米国指数（ダウ・S&P500・ナスダック）
-2.その他の株価指数（SOX指数・ラッセル2000・VIX指数・日経平均先物。日経平均先物は、日経平均の前日終値より何円高い／安いかを伝えて今日の東京市場の目安にする。SOX・ラッセル・VIX は動きの大きかったもの・その日の相場に関わったものだけ。合わせて1〜2文）
-3.その他の値動き（ドル円・米10年債利回り・金・ビットコイン・原油。画面には全部出るので、全部を読む必要はない。動きの大きかったもの・その日の相場に関わったものだけに触れる。市場全体のニュースの中に、ここの値動きの理由になるもの（金利の上昇・原油高・円安・金やビットコインの動きの理由など）があれば、ここで値動きと一緒に短く説明する。例：「トランプ氏がイランとの交渉を拒否したことで、原油のWTIは2.55％高となりました」）
+2.その他の株価指数（SOX指数・ラッセル2000・VIX指数・日経平均先物。日経平均先物は、前日の先物の終値（日中取引の終値）より何円高い／安いかを伝えて今日の東京市場の目安にする。SOX・ラッセル・VIX は動きの大きかったもの・その日の相場に関わったものだけ。合わせて1〜2文）
+3.為替・国債・コモディティ（ドル円・米10年債利回り・金・ビットコイン・原油。画面には全部出るので、全部を読む必要はない。動きの大きかったもの・その日の相場に関わったものだけに触れる。市場全体のニュースの中に、ここの値動きの理由になるもの（金利の上昇・原油高・円安・金やビットコインの動きの理由など）があれば、ここで値動きと一緒に短く説明する。例：「トランプ氏がイランとの交渉を拒否したことで、原油のWTIは2.55％高となりました」）
 4.ニュース（市場全体のニュース。3.で値動きと一緒に説明したニュースは、ここではくり返さない。残りのうち、相場への影響が大きかった1〜2本だけを、1本につき1文（全角50文字以内）で説明する。全部は読まない）
 5.個別株（材料のあった銘柄のうち、値動きが大きい・材料が相場全体に関わる1〜2銘柄だけ。1銘柄につき1文（全角50文字以内）で「何が理由で・どうなったか」を言う。全部は読まない）
 6.決算（注目の2銘柄まで。1銘柄につき1文（全角50文字以内）。売上・利益・見通しを全部は言わず、株価が動いた理由になった1点だけを言う。売上・利益・ガイダンスの天気がずれている銘柄（例：売上・利益は予想を上回ったのにガイダンスが弱く売られた）を優先する。米国の決算はガイダンスが弱いと売られやすいことに触れてよい）
@@ -775,7 +781,7 @@ ${US_SCRIPT_TAGS.map(t => '[' + t + ']').join(' ')}`;
 const US_SNS_PROMPT = `あなたはYouTube「米国株マーケット振り返り」動画の担当です。資料を基に、サムネ案とX投稿文を作成してください。
 
 【サムネ案（3本＋最有力）】
-・サムネは3段です。上段は、ツールが指数の値動きから決まった形で入れます（例：NYダウは大幅安）。作るのは中段と下段だけです。指数の値動きは中段・下段に書かないでください。
+・サムネは3段です。上段は、ツールが指数の値動きから決まった形で入れます（例：ナスダックは大幅安）。作るのは中段と下段だけです。指数の値動きは中段・下段に書かないでください。
 ・スラッシュ区切りの1行（中段／下段）。中段＝その日の相場を動かした注目点（材料・テーマ。全角6〜9文字）／下段＝抽象的な問いかけ（全角8〜10文字）。
 ・サムネは、その日の米国市場全体の話にしてください。個別銘柄の話を中心にしないでください。
 ・個別銘柄を出すなら、どちらか1段だけにし、その1段の中で「どの銘柄が・どうなったか（何が起きたか）」を言い切ってください（例：エヌビディアに後継不安）。中段と下段の両方を使って1つの銘柄のことを書かないでください。もう1段は、市場全体の材料・テーマにします。
@@ -845,7 +851,8 @@ async function usGenSns(btn){
   US.snsThumb = usStripBlank((parts[0] || '').replace(/^🎨\s*サムネ案\s*/, ''));
   const q = snsCloseQuestion(parts[2]);   // 締めの問い（2026-11-21 すみぽん）。本文の後ろ・末尾のハッシュタグの前につなげる
   US.snsX = usFixedTags(snsShortHoldings(snsJoinQuestion(usStripBlank((parts[1] || '').replace(/^🕊️?\s*X投稿文\s*/, '')), q)));
-  usPersist(); usRenderAll();
+  { const o = usVidLoad() || {}; if(o.thumbPick){ delete o.thumbPick; usVidSave(o); } }   // サムネ案を作り直したら、選ぶ案はおすすめに戻す
+  usPersist(); usRenderAll(); usThumbPickRender();
   usStatus('usSnsStatus', `✅ サムネ案・X投稿文（${r.model}）${q ? '' : '（締めの問いが見つかりません）'}`, 'ok');
 }
 async function usRunAll(btn){
@@ -896,7 +903,7 @@ async function usScriptApply(){
 function usScriptBody(){ const re = US_TAG_RE(); return String(US.script || '').split('\n').filter(l => !re.test(l)).join('\n').trim(); }
 function usScriptChars(){ return usScriptBody().replace(/\s/g, '').length; }
 function usScriptChanged(){ US.script = (document.getElementById('usScript') || {}).value || ''; usPersist(); usStatus('usScriptStatus', `${usScriptChars()}文字（約${Math.round(usScriptChars() / 7)}秒）`); usRenderVideo(); }
-function usSnsChanged(){ US.snsThumb = (document.getElementById('usSnsThumb') || {}).value || ''; US.snsX = (document.getElementById('usSnsX') || {}).value || ''; usPersist(); }
+function usSnsChanged(){ US.snsThumb = (document.getElementById('usSnsThumb') || {}).value || ''; US.snsX = (document.getElementById('usSnsX') || {}).value || ''; usPersist(); usThumbPickRender(); }
 // 台本を区切りごとに分ける { '米国指数': '…', … }
 function usScriptSections(){
   const out = {}; let cur = '';
@@ -933,7 +940,7 @@ function usVideoData(){
     scenes: {
       indices: { items: pick(['dji', 'spx', 'ixic']), narration: sec['米国指数'] || '' },
       otherIndices: { items: pick(['sox', 'rut', 'vix']), narration: sec[US_TAG_OTHERS] || '' },
-      // 動画では日経平均先物を「その他の株価指数」（usOthers）に、ドル円と金利・資産を「その他の値動き」（usAssets）に出す。読み上げは otherIndices と assets に持つ
+      // 動画では日経平均先物を「その他の株価指数」（usOthers）に、ドル円と金利・資産を「為替・国債・コモディティ」（usAssets）に出す。読み上げは otherIndices と assets に持つ
       japan: { futures: d.markets && d.markets.nikkeiFutures, items: pick(['usdjpy']), narration: '' },
       assets: { items: pick(['us10y', 'gold', 'btc', 'wti']), narration: sec[US_TAG_ASSETS] || '' },
       news: { items: usOrderByMention(p.marketNews.slice(0, 5).map(n => ({ title: n.title, detail: n.detail })), sec['ニュース'], n => [n.title, n.detail], true), narration: sec['ニュース'] || '' },
@@ -955,7 +962,7 @@ function usRenderVideo(){
   <table class="us-tbl"><tr><th>場面</th><th>画面に出すもの</th><th>読み上げ（台本の頭）</th></tr>
   ${line('0. サムネ・表紙', v.opening, '（東証版と同じ）')}
   ${line('1. 米国3指数', s.indices.narration, mv(s.indices.items) + '＋チャート')}
-  ${line('2. ' + US_TAG_OTHERS, s.otherIndices.narration, mv(s.otherIndices.items) + (s.japan.futures ? `・日経先物 ${usFmt(s.japan.futures.value, 0)}（日経平均比 ${usSign(s.japan.futures.vsNk225, 0)}）` : ''))}
+  ${line('2. ' + US_TAG_OTHERS, s.otherIndices.narration, mv(s.otherIndices.items) + (s.japan.futures ? `・日経先物 ${usFmt(s.japan.futures.value, 0)}（前日比 ${usSign(usFut(s.japan.futures).chg, 0)}）` : ''))}
   ${line('3. ' + US_TAG_ASSETS, s.assets.narration, mv([...s.japan.items, ...s.assets.items]))}
   ${line('4. ニュース', s.news.narration, s.news.items.length + '本')}
   ${line('5. 個別株', s.stocks.narration, s.stocks.items.map(i => autoEsc(i.name)).join('・') || 'なし')}
@@ -1071,10 +1078,10 @@ function usTseData(){
   const f = s.japan.futures;
   const futures = [];
   if(f && f.value != null){
-    const d = Math.round(usN(f.vsNk225) || 0);
-    futures.push({ name: f.source === 'CME' ? '日経平均先物（CME）' : '日経平均先物', value: f.value, unit: '円', decimals: 0, change: f.vsNk225 == null ? null : d,
-      changeLabel: '日経平均比', changeText: f.vsNk225 == null ? undefined : `${d > 0 ? '+' : d < 0 ? '-' : '±'}${Math.abs(d).toLocaleString('en-US')}円`,
-      note: `日経平均の前日終値 ${usFmt(f.nk225Close, 0)}円` });
+    const u = usFut(f);
+    futures.push({ name: f.source === 'CME' ? '日経平均先物（CME）' : '日経平均先物', value: f.value, unit: '円', decimals: 0,
+      change: u.chg === null ? null : Math.round(u.chg), pct: u.pct,
+      note: u.base === null ? undefined : `${u.label} ${usFmt(u.base, 0)}円` });
   }
   const jpy = by(s.japan.items, 'usdjpy');
   const t10 = by(s.assets.items, 'us10y');
@@ -1094,7 +1101,7 @@ function usTseData(){
     contrib: { plus: [], minus: [] }, sectors: { up: [], down: [] }, rise: [], fall: [], trading: [],
     news: s.news.items.map(n => ({ title: n.title, body: n.detail })), news_image: null, summary: null, thumbnail: null,
     us: {
-      others: [...s.otherIndices.items.map(r => q(r)), ...futures], japan: [], assets,   // 日経平均先物は「その他の株価指数」（usOthers）、ドル円と金利・資産は「その他の値動き」（usAssets）に出す（2026-12-12 すみぽん）
+      others: [...s.otherIndices.items.map(r => q(r)), ...futures], japan: [], assets,   // 日経平均先物は「その他の株価指数」（usOthers）、ドル円と金利・資産は「為替・国債・コモディティ」（usAssets）に出す（2026-12-12 すみぽん）
       stocks: s.stocks.items.map(i => ({ symbol: i.symbol, name: i.name, pct: i.pct, after: i.after, headline: i.headline, detail: i.detail })),
       earnings: s.earnings.pages.map(p => p.map(e => ({ symbol: e.symbol, name: e.name, timing: e.timing, dayPct: e.dayPct, afterPct: e.session === 'afterhours' ? e.afterPct : null, revenue: e.revenue || null, eps: e.eps || null, guidance: e.guidance || null, comment: e.comment || '' }))),
       afterAsOf: after,
@@ -1184,20 +1191,68 @@ async function usVidScreenAi(btn){
 // ・上段：ツールが NYダウ の値動きから決める（東証版の「日経平均は*大幅高*」と同じ決まり。thumbMoveWord：2％超＝大幅、0.5％未満＝小幅、0.1％未満＝ほぼ横ばい、前日と逆向きなら反発・反落）
 // ・中段・下段：④のサムネ案の「最有力」の行（中段／下段。下段は #水色# %黄色% の強調つき）
 // ・縦（2段構成）：1段目＝上段、2段目＝中段（東証版の縦型サムネの2段構成と同じ分け方）。縦動画の書き出しで、別の画像として一緒に保存する
+// 上段の指数（2026-12-12 すみぽん「ダウより S&P500 やナスダックのほうが気になる」）：選べる。初期値は S&P500 とナスダックのうち、動きの大きいほう
+const US_THUMB_IDX = { dji: 'NYダウ', spx: 'S&P500', ixic: 'ナスダック' };
+function usThumbIdxKey(){
+  const o = usVidLoad() || {};
+  if(US_THUMB_IDX[o.thumbIdx]) return o.thumbIdx;
+  const ms = ((US.data || {}).markets || {}).markets || [];
+  const a = Math.abs(usN((ms.find(x => x.key === 'spx') || {}).pct) || 0), b = Math.abs(usN((ms.find(x => x.key === 'ixic') || {}).pct) || 0);
+  return b > a ? 'ixic' : 'spx';
+}
+// サムネ案（④の①〜③）。{ no: '①', text: '中段／下段' }。best は「最有力」
+function usThumbIdeas(){
+  const t = String(US.snsThumb || '');
+  const ideas = t.split(/\r?\n/).map(l => l.trim().match(/^([①②③])\s*(.+)$/)).filter(Boolean).map(m => ({ no: m[1], text: m[2].trim() }));
+  const best = (t.match(/最有力[：:]\s*([①②③])/) || [])[1] || (ideas[0] || {}).no || '①';
+  return { ideas, best };
+}
+function usThumbPickNo(){
+  const { ideas, best } = usThumbIdeas(), o = usVidLoad() || {};
+  return ideas.some(x => x.no === o.thumbPick) ? o.thumbPick : best;
+}
+// サムネの案・上段の指数の選択肢を描く
+function usThumbPickRender(){
+  const sel = document.getElementById('usThumbPick'), idx = document.getElementById('usThumbIdx');
+  if(sel){
+    const { ideas, best } = usThumbIdeas(), cur = usThumbPickNo();
+    const html = ideas.length ? ideas.map(x => `<option value="${x.no}">${x.no} ${autoEsc(x.text.replace(/[#%*]/g, ''))}${x.no === best ? '（おすすめ）' : ''}</option>`).join('') : '<option value="">（④のサムネ案がまだありません）</option>';
+    if(sel.innerHTML !== html) sel.innerHTML = html;
+    sel.value = ideas.length ? cur : '';
+  }
+  if(idx){
+    const ms = ((US.data || {}).markets || {}).markets || [];
+    const html = Object.entries(US_THUMB_IDX).map(([k, n]) => { const m = ms.find(x => x.key === k); return `<option value="${k}">${n}${m && usN(m.pct) !== null ? ' ' + usPct(m.pct) : ''}</option>`; }).join('');
+    if(idx.innerHTML !== html) idx.innerHTML = html;
+    idx.value = usThumbIdxKey();
+  }
+}
+// 案・指数を選んだら、手で直した文言を捨てて、選んだものを入れる
+function usThumbPickChanged(){
+  const o = usVidLoad() || {};
+  const sel = document.getElementById('usThumbPick'), idx = document.getElementById('usThumbIdx');
+  if(sel && sel.value) o.thumbPick = sel.value;
+  if(idx && idx.value) o.thumbIdx = idx.value;
+  delete o.thumbText; delete o.thumbEdited; delete o.vthumb; delete o.vthumbEdited;
+  usVidSave(o);
+  for(const id of ['usThumbText', 'usVThumb1', 'usVThumb2']){ const el = document.getElementById(id); if(el) el.value = ''; }
+  if(usVidHandle) usVidMount(true).catch(e => usVidStatus('❌ ' + e.message, 'error'));
+  else usThumbPreview();
+}
 function usThumbTop(){
-  const r = (((US.data || {}).markets || {}).markets || []).find(x => x.key === 'dji');
+  const key = usThumbIdxKey();
+  const r = (((US.data || {}).markets || {}).markets || []).find(x => x.key === key);
   if(!r || usN(r.pct) === null) return '';
   const h = r.history || [], n = h.length;
   const prevPct = n >= 3 && h[n - 3].close ? (h[n - 2].close / h[n - 3].close - 1) * 100 : NaN;
   const word = typeof thumbMoveWord === 'function' ? thumbMoveWord(r.pct, prevPct) : (r.pct > 0 ? '上昇' : '下落');
-  return `NYダウは*${word}*`;
+  return `${US_THUMB_IDX[key]}は*${word}*`;
 }
 function usThumbDefault(){
-  const t = String(US.snsThumb || '');
-  const best = (t.match(/最有力[：:]\s*([①②③])/) || [])[1] || '①';
-  const line = t.split(/\r?\n/).find(l => l.trim().startsWith(best)) || '';
+  const pick = usThumbPickNo();
+  const line = (usThumbIdeas().ideas.find(x => x.no === pick) || {}).text || '';
   // 前の形（上段／中段／下段）のサムネ案でも、後ろの2つ（中段・下段）だけ使う
-  const rest = line.replace(/^\s*[①②③]\s*/, '').split(/[／/]/).map(x => x.trim()).filter(Boolean).slice(-2);
+  const rest = line.split(/[／/]/).map(x => x.trim()).filter(Boolean).slice(-2);
   if(!rest.length) return '';
   return [usThumbTop(), ...rest].filter(Boolean).join('：');
 }
@@ -1205,6 +1260,7 @@ function usThumbDefault(){
 function usThumbText(){
   const el = document.getElementById('usThumbText');
   const o = usVidLoad() || {};
+  usThumbPickRender();
   if(el && !o.thumbEdited){ const d = usThumbDefault(); if(d && el.value !== d) el.value = d; }
   return el ? el.value.trim() : '';
 }
@@ -1250,7 +1306,7 @@ function usVThumbChanged(){
   if(usVidHandle) usVidMount(true).catch(e => usVidStatus('❌ ' + e.message, 'error'));
   else usThumbPreview();
 }
-// 手で直した文言を捨てて、初期値（上段＝NYダウの値動き、中段・下段＝サムネ案の最有力）に戻す
+// 手で直した文言を捨てて、初期値（上段＝選んだ指数の値動き、中段・下段＝選んだサムネ案）に戻す
 function usThumbReset(){
   const o = usVidLoad() || {};
   delete o.thumbText; delete o.thumbEdited; delete o.vthumb; delete o.vthumbEdited;
