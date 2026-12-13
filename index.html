@@ -1881,8 +1881,10 @@ function slideThumb(text){
 // その間に本文の帯（2段構成／3段構成を選択可）を積む。
 // 各段は別々の入力枠（1段目/2段目/3段目）で編集し、枠内の改行はそのまま改行位置になる。
 const VTHUMB_SIZES = { '45':{w:1080,h:1350,label:'4x5'}, '916':{w:1080,h:1920,label:'9x16'}, '34':{w:1080,h:1440,label:'3x4'} };   // 34：④SNS の画像投稿の1枚目（選ぶ欄には出さない）
-// 丸いラベル（④SNS の画像投稿の1枚目。決算分析の縦サムネと同じ白枠・白字の丸帯。上のバーの下、黒帯の左上に置く。2026-12-14 すみぽん）
-const VTHUMB_PILL = { fs:72, top:136, h:72+36+10, gap:16 };
+// 丸いラベル（④SNS の画像投稿の1枚目。決算分析の縦サムネと同じ白枠・白字の丸帯。2026-12-14 すみぽん）
+// 決算分析の縦サムネを 3:4 に切ったときと同じ見え方：上の日付のバーは無し、ラベルは左上、日付は同じ段の右上（どちらも 3:4 の枠内）
+const VTHUMB_PILL = { fs:48, top:48, padY:12, padX:28, bd:4, gap:24, dateFs:46 };
+VTHUMB_PILL.h = VTHUMB_PILL.fs+VTHUMB_PILL.padY*2+VTHUMB_PILL.bd*2;
 const VTHUMB = {
   maxChars:  5,      // 文字サイズの上限＝全角この文字数ぶんの幅（小さいほど上限が下がる）
   maxCharsMid3: 4,   // 3段構成の中央（白帯）だけの上限。少ない＝大きく表示できる
@@ -1968,10 +1970,6 @@ function vThumbDateLabel(){
 // o：ほかの画面（米国版）から使うときの見出しと日付（{ label, date }）。無ければ東証版のもの
 function vThumbHeader(o){
   const ff=`'Noto Sans JP',sans-serif`;
-  // 丸いラベルがあるときは、上のバーは右の日付だけ（ラベルはバーの下に置くので日付とかぶらない）
-  if(o && o.pill) return `<div style="background:${VTHUMB.headBg};height:${VTHUMB.headH}px;display:flex;align-items:center;justify-content:flex-end;padding:0 ${VTHUMB.paddingX}px;font-family:${ff};overflow:hidden;">
-      <div style="font-size:${VTHUMB.headFs}px;font-weight:700;color:${VTHUMB.headColor};line-height:1;">${esc(o.date||vThumbDateLabel())}</div>
-    </div>`;
   return `<div style="background:${VTHUMB.headBg};height:${VTHUMB.headH}px;display:flex;align-items:center;justify-content:space-between;padding:0 ${VTHUMB.paddingX}px;font-family:${ff};overflow:hidden;">
       <div style="display:flex;align-items:center;gap:14px;">
         <div style="width:13px;height:${Math.round(VTHUMB.headFs*1.1)}px;background:${VTHUMB.headAccent};"></div>
@@ -2045,7 +2043,8 @@ function slideVThumb(key, o){
   const ratios = (n===2 ? VTHUMB.ratios2 : VTHUMB.ratios3);
   // 上部バーは画像の上端、下部バーは下端に配置し、その間は帯（本文）で全面を埋める。
   // 黒はバーの範囲と黒帯だけに限定し、余った黒地（帯の上下の余白）は作らない。
-  const bodyH = H-VTHUMB.headH-VTHUMB.footH;
+  const headH = (o&&o.pill) ? 0 : VTHUMB.headH;   // 丸いラベルのときは上のバーを出さない（日付はラベルと同じ段に）
+  const bodyH = H-headH-VTHUMB.footH;
   const heights = ratios.map(r=>Math.round(bodyH*r));
   heights[heights.length-1] = bodyH - heights.slice(0,-1).reduce((a,b)=>a+b,0);
   const texts = (o&&o.texts) || vThumbTexts();
@@ -2054,11 +2053,11 @@ function slideVThumb(key, o){
   const aligns = (n===2 ? ['flex-end','flex-start'] : ['center','center','center']);
   const lh = (n===2 ? VTHUMB.lineHeight2 : VTHUMB.lineHeight);
   // 2段構成の文字は、画像の中央の 3:4 の範囲に収める（4:5 は画像より範囲が広いのでバーの内側まで）
-  // 丸いラベルがあるときは、上段の字をラベルの下から置く（pillOff＝上のバーの下端からラベルの下までの詰め）
-  const pillOff = (o&&o.pill) ? VTHUMB_PILL.top+VTHUMB_PILL.h+VTHUMB_PILL.gap-VTHUMB.headH : 0;
-  const safeTop = Math.max(VTHUMB.headH+pillOff, Math.round((H-W*VTHUMB.safeRatio2)/2));
+  // 丸いラベルがあるときは、上段の字をラベルの下から置く（pillOff＝画像の上端からラベルの下までの詰め）
+  const pillOff = (o&&o.pill) ? VTHUMB_PILL.top+VTHUMB_PILL.h+VTHUMB_PILL.gap : 0;
+  const safeTop = Math.max(headH+pillOff, Math.round((H-W*VTHUMB.safeRatio2)/2));
   const safeBot = Math.min(H-VTHUMB.footH, H-Math.round((H-W*VTHUMB.safeRatio2)/2));
-  const border = VTHUMB.headH+heights[0];   // 1段目と2段目の境目
+  const border = headH+heights[0];   // 1段目と2段目の境目
   const bands = texts.map((t,i)=>{
     const st = VTHUMB_BAND_STYLE[i];
     const weight = VTHUMB_WEIGHT[st.weight]();
@@ -2076,8 +2075,12 @@ function slideVThumb(key, o){
     const shift = Math.round(Math.max(0,...sizes)*VTHUMB.inkShift2);
     return vThumbBand(lines, sizes, weight, heights[i], st.bg, st.color, aligns[i], i===0 ? margin+shift : margin-shift, lh);
   }).join('');
-  const inner = `${vThumbHeader(o)}${bands}${vThumbFooter(o)}`;
-  const pill = (o&&o.pill) ? `<div style="position:absolute;left:${VTHUMB.paddingX}px;top:${VTHUMB_PILL.top}px;z-index:7;box-sizing:border-box;height:${VTHUMB_PILL.h}px;display:inline-block;color:#fff;border:5px solid #fff;font-size:${VTHUMB_PILL.fs}px;font-weight:900;line-height:1;padding:18px 40px;border-radius:999px;font-family:'Noto Sans JP',sans-serif;white-space:nowrap;">${esc(o.pill)}</div>` : '';
+  const inner = `${headH?vThumbHeader(o):''}${bands}${vThumbFooter(o)}`;
+  const P=VTHUMB_PILL;
+  const pill = (o&&o.pill) ? `<div style="position:absolute;left:${VTHUMB.paddingX}px;right:${VTHUMB.paddingX}px;top:${P.top}px;height:${P.h}px;z-index:7;display:flex;align-items:center;justify-content:space-between;gap:20px;font-family:'Noto Sans JP',sans-serif;">
+    <div style="box-sizing:border-box;height:${P.h}px;color:#fff;border:${P.bd}px solid #fff;font-size:${P.fs}px;font-weight:900;line-height:1;padding:${P.padY}px ${P.padX}px;border-radius:999px;white-space:nowrap;">${esc(o.pill)}</div>
+    <div style="font-size:${P.dateFs}px;font-weight:700;color:#fff;line-height:1;white-space:nowrap;">${esc(o.date||vThumbDateLabel())}</div>
+  </div>` : '';
   return `<div class="slide" id="s-vthumb" style="width:${W}px;height:${H}px;background:#000;">${thumbLogo(640)}${pill}
   <div style="display:flex;flex-direction:column;height:${H}px;">
     ${inner}
@@ -3412,7 +3415,12 @@ function autoApplyReadings(btn){
   const e1=document.getElementById('autoScriptOut'), e2=document.getElementById('autoScriptOut2');
   const r=ssgReadingsApplyAll({ a:e1?e1.value:'', b:e2?e2.value:'', video:vidLoadSaved(), rules });   // assets/ssg-core.js
   if(!r.changes.length){ st.textContent=r.bad.length?'❌ 読めない行があります：'+r.bad.join('／'):'表が空です'; return; }
+  // 読み替える前の台本を控える（④SNS の画像投稿の投稿文は、読み替える前の文で作る。2026-12-14）。
+  // 控えのあとの文がいまの文と同じ（＝続けて読み替えた）ときは、いちばん前の控えを残す
+  const before=autoScriptFullRaw(), prevOrig=snsImgScriptOrig();
+  const orig=(prevOrig && prevOrig.after===before) ? prevOrig.orig : before;
   if(e1) e1.value=r.a; if(e2) e2.value=r.b;
+  try{ localStorage.setItem(SNS_IMG_ORIG_KEY, JSON.stringify({ orig, after:autoScriptFullRaw() })); }catch(e){}
   updateScriptStats(); apSaveField('autoScriptOut'); apSaveField('autoScriptOut2'); apSaveField('autoReadings');
   if(r.video){ vidSave(r.video); if(typeof vidRefresh==='function') vidRefresh(); }
   const hit=r.changes.filter(c=>c.count);
@@ -5245,6 +5253,55 @@ async function snsImgThumb(date){
     try{ return await canvasPng(c); } finally{ c.width=c.height=0; }
   }finally{ box.innerHTML=''; }
 }
+// ---- 投稿文：台本（ファクトチェック済み）を場面ごとに見出しを付けてつなぐ（AI は使わない。2026-12-14 すみぽん）----
+// ・場面ごとの台本は動画のデータ（settings.narration）から。③で手で直した場面はその文、直していなければ台本の区切りの文（ホールディングス入り）
+// ・読み替え（Sansan → サンサン など）の前の文を使う：読み替えたときの控え（SNS_IMG_ORIG_KEY）があればそこから、無ければ読み替えの表を逆に当てて戻す
+// ・数字は台本ではカンマ無し（読み上げ用）なので、5けた以上にカンマを付け直す
+const SNS_IMG_ORIG_KEY = SSG_PREFIX + 'script_orig';
+function snsImgScriptOrig(){ try{ const o=JSON.parse(localStorage.getItem(SNS_IMG_ORIG_KEY)||'null'); return o && typeof o.orig==='string' ? o : null; }catch(e){ return null; } }
+const SNS_IMG_SECTIONS = [   // [動画の場面, 台本の区切り, 見出し]（値上がり率・値下がり率は1つの見出しにまとめる）
+  ['cover','オープニング',''], ['index','指数','📊 主要株価指数'], ['contrib','寄与度','📉 日経平均寄与度'], ['sectors','業種','📈 業種別動向'],
+  ['rise','値上がり率','🔎 値上がり・値下がり銘柄'], ['fall','値下がり率','🔎 値上がり・値下がり銘柄'], ['trading','売買代金','💰 売買代金'], ['news','ニュース','📰 注目ニュース'], ['summary','まとめ','📝 まとめ'],
+];
+function snsImgUnread(text){
+  const { rules } = ssgParseReadings((document.getElementById('autoReadings')||{}).value||'');
+  return ssgApplyReadings(text, rules.filter(r=>r.to && r.to.trim()).map(r=>({ from:r.to, to:r.from })).sort((x,y)=>y.from.length-x.from.length)).text;
+}
+const snsImgComma = t => String(t||'').replace(/(?<![\d.,])(\d{5,})(?!\d)/g, m=>Number(m).toLocaleString('ja-JP'));
+function snsImgScriptParts(saved){
+  const nar=(saved && saved.settings && saved.settings.narration) || {};
+  const snap=snsImgScriptOrig();
+  const so=snap ? autoScriptSections(snap.orig) : null, sa=snap ? autoScriptSections(snap.after) : null;
+  const out=[];
+  for(const [id, tag, head] of SNS_IMG_SECTIONS){
+    const n=nar[id]; if(!n) continue;
+    const src=String(n.src||'').trim(), txt=String(n.text||'').trim();
+    const edited = txt && src && txt!==ssgStripHd(src).trim() && txt!==src;   // ③で手で直した
+    let t;
+    if(!edited && sa && so && so[tag] && String(sa[tag]||'').trim()===src) t=so[tag];   // 読み替える前の控え
+    else t=snsImgUnread(edited ? txt : (src||txt));
+    t=snsImgComma(t).trim(); if(!t) continue;
+    out.push({ id, head, text:t });
+  }
+  return out;
+}
+function snsImgScriptCaption(d, saved, fallback){
+  const parts=snsImgScriptParts(saved); if(!parts.length) return fallback;
+  const thumb=vThumbTexts().map(t=>vThumbLines(t).map(sg=>sg.map(x=>x.text).join('')).join('')).filter(Boolean).join('／');
+  const L=[`📊【東証マーケット振り返り】${wkMd(d.date)}`]; if(thumb) L.push(`▶ ${thumb}`);
+  let last='';
+  for(const p of parts){
+    L.push('');
+    if(p.head && p.head!==last) L.push(p.head);
+    last=p.head||last;
+    L.push(p.text);
+  }
+  L.push('', '📌 スワイプして画像でもチェック！', '※各画像はこの日の大引け時点のデータです。');
+  // ハッシュタグは今までの投稿文の最後の行（銘柄＋定型＋⚙設定の固定ハッシュタグ）をそのまま使う
+  const tags=String(fallback||'').trim().split('\n').pop();
+  if(tags && tags.trim().startsWith('#')) L.push('', tags);
+  return ssgShortHoldings(L.join('\n'), window.MEIGARA_DICT);
+}
 async function snsImgMake(btn){
   const saved=vidLoadSaved();
   if(!saved || !saved.data || !/^\d{4}-\d{2}-\d{2}$/.test(saved.data.date||'')){ snsImgStatus('先に ③動画 で動画のデータを作ってください','error'); return; }
@@ -5263,7 +5320,7 @@ async function snsImgMake(btn){
     const ymd=data.date.replace(/-/g,'');
     snsImgOut={ date:data.date,
       files:scenes.map((s,i)=>({ scene:s.id, title:s.title, name:`tsemarket_${ymd}_${String(i+1).padStart(2,'0')}.png`, blob:blobs[i], url:URL.createObjectURL(blobs[i]) })),
-      caption:snsImgCaption(data, scenes.map(s=>s.id)),
+      caption:snsImgScriptCaption(data, saved, snsImgCaption(data, scenes.map(s=>s.id))),   // 台本が無いときは今までの定型文
       ttTitle:`東証マーケット振り返り｜${data.headline?data.headline+'（'+wkMdShort(data.date)+'）':wkMd(data.date)}` };
     snsImgRender();
     snsImgStatus(`✅ ${scenes.length}枚できました（${wkMd(data.date)}）`+(thumb?'':'（サムネ文言が空なので、サムネは入れていません）'), thumb?'ok':'');
