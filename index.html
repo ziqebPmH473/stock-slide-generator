@@ -1135,6 +1135,15 @@ Appier G|4180|818|+96|+13.30%
       <span id="snsVThumbStatus" style="font-size:11px;color:var(--muted);"></span>
     </div>
     <div id="slotSnsX"></div>
+    <!-- 画像投稿（2026-12-13 すみぽん）：動画の各スライド（表紙・サムネは除く）を、描き終わった状態の画像（1080×1440・3:4）でまとめて書き出す。週間まとめと同じく 📤 共有 で各 SNS へ -->
+    <div style="border-top:1px solid var(--border);margin-top:10px;padding-top:10px;">
+      <div class="auto-row">
+        <strong style="font-size:12px;color:var(--text);">画像投稿（動画のスライド）</strong>
+        <button class="btn-sm" onclick="snsImgMake(this)" title="③動画の各スライド（表紙・サムネは除く）を、描き終わった状態の画像（1080×1440・3:4）にまとめる">🖼 スライド画像を作る</button>
+        <span id="snsImgStatus" style="font-size:11px;color:var(--muted);"></span>
+      </div>
+      <div id="snsImgResult"></div>
+    </div>
   </div>
   <div id="autoStatusBar"><span class="spin"></span><span id="autoStatusMsg">処理中…</span></div>
 </div><!-- /#tabAuto -->
@@ -4784,6 +4793,7 @@ const WK_CAPTIONS = {
 // 同じ銘柄が重なって5つに届かないときは、2位・3位…の銘柄で埋める。寄与度は押し上げ側のランキングを使う。
 // 銘柄名の「ホールディングス」「HD」は外す。銘柄が1つも取れないときは定型のタグを使う
 const WK_STOCK_TAG_LISTS = { rise:x=>x.rise, fall:x=>x.fall, trading:x=>x.trading, contrib:x=>x.contrib&&x.contrib.plus };
+const wkTagName = n => String(n||'').replace(/ホールディングス|(?:HD|ＨＤ)(?=$|[\s　)）])/g,'').replace(/[\s　#＃&＆'’\-－.．,，、。()（）\[\]［］!！?？:：;；/／]/g,'').replace(/^・+|・+$/g,'');
 function wkStockTags(id, ds, fallback){
   const get=WK_STOCK_TAG_LISTS[id]; if(!get || !ds || !ds.length) return fallback;
   const lists=ds.map(x=>get(x)||[]), maxLen=Math.max(0, ...lists.map(l=>l.length));
@@ -4792,7 +4802,7 @@ function wkStockTags(id, ds, fallback){
     if(tags.length>=5) break;
     const x=l[r]; if(!x || !x.name) continue;
     const k=x.code||x.name; if(seen.has(k)) continue;
-    const t=String(x.name).replace(/ホールディングス|(?:HD|ＨＤ)(?=$|[\s　)）])/g,'').replace(/[\s　#＃&＆'’\-－.．,，、。()（）\[\]［］!！?？:：;；/／]/g,'').replace(/^・+|・+$/g,''); if(!t) continue;   // 「ホールディングス」「HD」は付けない
+    const t=wkTagName(x.name); if(!t) continue;   // 「ホールディングス」「HD」は付けない
     seen.add(k); tags.push('#'+t);
   }
   return tags.length ? tags.join(' ') : fallback;
@@ -5155,6 +5165,128 @@ async function wkZip(btn){
     const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download=`weekly_${wkOut.week.replace(/-/g,'')}.zip`; a.click();
     setTimeout(()=>URL.revokeObjectURL(a.href), 5000);
   }catch(e){ wkStatus('❌ '+e.message,'error'); }
+  finally{ btn.disabled=false; }
+}
+// ==================== ④SNS の画像投稿（動画の各スライドを画像に。2026-12-13 すみぽん）====================
+// ・③動画のデータ（ssg_video の data）から、動画に入る場面（表紙・サムネは除く。動画の設定で外した場面も除く）を、
+//   描き終わった状態（各場面のアニメーションの最後）で 1080×1440（3:4）の画像にする。描くのは週間まとめと同じ動画の部品（KessanViz.tse.stills）
+// ・週間まとめと同じく ⬇ まとめて保存／📤 共有（ほかのアプリ・各 SNS に渡す）／📦 ZIP。投稿文は動画のデータから定型文で作る（AI は使わない）
+let snsImgOut=null;   // { date, files:[{name,blob,url,scene}], caption, ttTitle }
+function snsImgStatus(msg, cls){ const el=document.getElementById('snsImgStatus'); if(!el) return; el.textContent=msg||''; el.style.color=cls==='error'?'#f87171':cls==='ok'?'#4ade80':'var(--muted)'; }
+// 動画に入る場面（動画の部品が場面を出すかの判定と同じ。表紙・サムネは入れない）
+function snsImgScenes(KV, saved){
+  const d=saved.data, st=KV.tse.ensureSettings(saved.settings||null);
+  const has={
+    index:()=>(d.charts||[]).length+(d.others||[]).length>0,
+    contrib:()=>!!d.contrib && (d.contrib.plus||[]).length+(d.contrib.minus||[]).length>0,
+    sectors:()=>!!d.sectors && (d.sectors.up||[]).length+(d.sectors.down||[]).length>0,
+    rise:()=>(d.rise||[]).length>0, fall:()=>(d.fall||[]).length>0, trading:()=>(d.trading||[]).length>0,
+    news:()=>(d.news||[]).length>0,
+    summary:()=>!!d.summary && (!!d.summary.feature || (d.summary.points||[]).length>0),
+  };
+  return (st.scenes||[]).filter(s=>s.enabled!==false && has[s.id] && has[s.id]()).map(s=>({ id:s.id, title:s.title }));
+}
+// 投稿文（Instagram・TikTok の説明文）。画像に入れた場面の数値だけを書く
+function snsImgCaption(d, ids){
+  const on=id=>ids.includes(id), L=[];
+  const num=v=>Number(v).toLocaleString('ja-JP',{minimumFractionDigits:2,maximumFractionDigits:2});
+  if(on('index')){
+    for(const x of (d.charts||[])) if(x.close!=null){ const tp=/TOPIX/i.test(x.name); L.push(`・${x.name}：${num(x.close)}${tp?'':'円'}（${wkSign(x.change||0,2)}${tp?'ポイント':'円'}／${wkPct(x.pct||0)}）`); }
+  }
+  if(on('contrib') && d.contrib){
+    const p=(d.contrib.plus||[])[0], m=(d.contrib.minus||[])[0];
+    const t=[p&&`押し上げ1位 ${p.name}（${wkSign(p.value,2)}円）`, m&&`押し下げ1位 ${m.name}（${wkSign(m.value,2)}円）`].filter(Boolean);
+    if(t.length) L.push(`・日経平均寄与度：${t.join('／')}`);
+  }
+  if(on('sectors') && d.sectors){
+    const u=(d.sectors.up||[])[0], w=(d.sectors.down||[])[0];
+    const t=[u&&`上昇率1位 ${u.name}（${wkPct(u.pct)}）`, w&&`下落率1位 ${w.name}（${wkPct(w.pct)}）`].filter(Boolean);
+    if(t.length) L.push(`・業種別：${t.join('／')}`);
+  }
+  if(on('rise') && (d.rise||[])[0]) L.push(`・値上がり率1位：${d.rise[0].name}（${wkPct(d.rise[0].pct)}）`);
+  if(on('fall') && (d.fall||[])[0]) L.push(`・値下がり率1位：${d.fall[0].name}（${wkPct(d.fall[0].pct)}）`);
+  if(on('trading') && (d.trading||[])[0]){ const x=d.trading[0]; L.push(`・売買代金1位：${x.name}${x.amount!=null?`（${wkOkuText(x.amount)}）`:''}`); }
+  // ハッシュタグ：各ランキングの1位の銘柄から（足りなければ2位・3位…）5つまで＋定型のタグ＋⚙設定の固定ハッシュタグ
+  const lists=[on('rise')&&d.rise, on('fall')&&d.fall, on('trading')&&d.trading, on('contrib')&&d.contrib&&d.contrib.plus, on('contrib')&&d.contrib&&d.contrib.minus].filter(Boolean);
+  const seen=new Set(), tags=[];
+  for(let r=0; r<5 && tags.length<5; r++) for(const l of lists){ if(tags.length>=5) break; const x=l[r]; if(!x||!x.name) continue; const k=x.code||x.name, t=wkTagName(x.name); if(!t || seen.has(k)) continue; seen.add(k); tags.push('#'+t); }
+  const sm=d.summary||{};
+  const body=[
+    `📊【東証マーケット振り返り】${wkMd(d.date)}`,
+    ...(d.headline?[d.headline]:[]), '',
+    ...(sm.feature?[sm.feature, '']:[]),
+    ...(L.length?['📍今日のデータ', ...L, '']:[]),
+    '📌 スワイプして今日の相場をチェック！', '',
+    '※各画像はこの日の大引け時点のデータです。', '',
+    tags.concat(['#日経平均','#日本株','#株式投資','#東京株式市場']).join(' '),
+  ].join('\n');
+  return autoAppendFixedHashtags(snsShortHoldings(body));   // 「ホールディングス」は X 投稿文と同じく省く
+}
+async function snsImgMake(btn){
+  const saved=vidLoadSaved();
+  if(!saved || !saved.data || !/^\d{4}-\d{2}-\d{2}$/.test(saved.data.date||'')){ snsImgStatus('先に ③動画 で動画のデータを作ってください','error'); return; }
+  btn.disabled=true;
+  try{
+    snsImgStatus('動画の部品を読み込んでいます…');
+    const KV=await vidLoadLib();
+    const scenes=snsImgScenes(KV, saved);
+    if(!scenes.length){ snsImgStatus('画像にできる場面がありません','error'); return; }
+    const data=Object.assign({}, saved.data, { news_image:newsImgUrl||null, thumbnail:null, thumbnail_portrait:null });
+    const blobs=await KV.tse.stills(scenes.map(s=>({ kind:'scene', scene:s.id, data })), { onProgress:(n, all)=>snsImgStatus(`画像を作っています… ${n}/${all}`) });
+    if(snsImgOut) snsImgOut.files.forEach(f=>URL.revokeObjectURL(f.url));
+    const ymd=data.date.replace(/-/g,'');
+    snsImgOut={ date:data.date,
+      files:scenes.map((s,i)=>({ scene:s.id, title:s.title, name:`tsemarket_${ymd}_${String(i+1).padStart(2,'0')}.png`, blob:blobs[i], url:URL.createObjectURL(blobs[i]) })),
+      caption:snsImgCaption(data, scenes.map(s=>s.id)),
+      ttTitle:`東証マーケット振り返り｜${data.headline?data.headline+'（'+wkMdShort(data.date)+'）':wkMd(data.date)}` };
+    snsImgRender();
+    snsImgStatus(`✅ ${scenes.length}枚できました（${wkMd(data.date)}）`, 'ok');
+  }catch(e){ snsImgStatus('❌ '+e.message,'error'); }
+  finally{ btn.disabled=false; }
+}
+function snsImgRender(){
+  const el=document.getElementById('snsImgResult'); if(!el || !snsImgOut) return;
+  const o=snsImgOut, canShare=!!(navigator.canShare && window.File);
+  el.innerHTML=`
+    <div class="auto-row" style="margin-top:6px;"><span style="font-size:11px;color:var(--muted);">${o.files.length}枚</span>
+      <button class="btn-sm" onclick="snsImgSave(this)" title="画像を1枚ずつのファイルで続けて保存（${autoEsc(o.files[0].name)} から）">⬇ まとめて保存</button>
+      ${canShare?`<button class="btn-mini" onclick="snsImgShare(this)" title="画像を、ほかのアプリ（各 SNS）に渡す。投稿文はクリップボードにコピーしておくので、投稿画面に貼り付けてください">📤 共有</button>`:''}
+      <button class="btn-mini" onclick="snsImgZip(this)" title="画像と投稿文を、1つの ZIP にまとめて保存">📦 ZIP</button>
+    </div>
+    <div style="display:flex;gap:6px;overflow-x:auto;padding-bottom:4px;">${o.files.map(f=>`<a href="${f.url}" target="_blank" title="${autoEsc(f.name)}（${autoEsc(f.title)}）" style="flex:none;"><img src="${f.url}" alt="${autoEsc(f.title)}" style="height:200px;border:1px solid var(--border);border-radius:4px;display:block;"></a>`).join('')}</div>
+    <div class="auto-row" style="margin-top:4px;"><span style="font-size:11px;color:var(--muted);">投稿文（Instagram・TikTok の説明文など）</span><span id="snsImgCapN" style="font-size:11px;color:var(--muted);">${o.caption.length}文字</span><button class="btn-mini" onclick="autoCopyEl('snsImgCap',this)">📋 コピー</button></div>
+    <textarea id="snsImgCap" oninput="document.getElementById('snsImgCapN').textContent=this.value.length+'文字'" rows="6" style="resize:vertical;font-size:12px;margin-top:2px;">${autoEsc(o.caption)}</textarea>
+    <div class="auto-row" style="margin-top:6px;"><span style="font-size:11px;color:var(--muted);">TikTok タイトル</span><button class="btn-mini" onclick="autoCopyEl('snsImgTt',this)">📋 コピー</button></div>
+    <input id="snsImgTt" value="${autoEsc(o.ttTitle).replace(/"/g,'&quot;')}" style="width:100%;font-size:12px;background:var(--bg);border:1px solid var(--border);color:var(--text);padding:4px 6px;border-radius:5px;">`;
+}
+const snsImgCapText = () => (document.getElementById('snsImgCap')||{}).value ?? (snsImgOut&&snsImgOut.caption) ?? '';
+async function snsImgSave(btn){
+  if(!snsImgOut) return;
+  for(const f of snsImgOut.files){ const a=document.createElement('a'); a.href=f.url; a.download=f.name; a.click(); await new Promise(r=>setTimeout(r,400)); }   // 続けて保存すると落とされることがあるので少し空ける
+  autoFlash(btn);
+}
+async function snsImgShare(btn){
+  if(!snsImgOut) return;
+  const files=snsImgOut.files.map(f=>new File([f.blob], f.name, { type:'image/png' }));
+  // 共有先の多く（Instagram など）は画像と一緒に渡した文を入れないので、投稿文はクリップボードに入れておく
+  try{ await navigator.clipboard.writeText(snsImgCapText()); }catch(e){}
+  try{
+    if(!navigator.canShare({ files })) throw new Error('この端末では画像を共有できません（⬇ まとめて保存を使ってください）');
+    await navigator.share({ files });
+  }catch(e){ if(e.name!=='AbortError') snsImgStatus('❌ '+e.message,'error'); }
+}
+async function snsImgZip(btn){
+  if(!snsImgOut) return;
+  btn.disabled=true;
+  try{
+    const zip=new JSZip();
+    for(const f of snsImgOut.files) zip.file(f.name, f.blob);
+    zip.file('投稿文.txt', snsImgCapText());
+    zip.file('TikTok.txt', `【タイトル】\n${(document.getElementById('snsImgTt')||{}).value??snsImgOut.ttTitle}\n\n【説明文】\n${snsImgCapText()}\n`);
+    const blob=await zip.generateAsync({ type:'blob' });
+    const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download=`tsemarket_${snsImgOut.date.replace(/-/g,'')}_images.zip`; a.click();
+    setTimeout(()=>URL.revokeObjectURL(a.href), 5000);
+  }catch(e){ snsImgStatus('❌ '+e.message,'error'); }
   finally{ btn.disabled=false; }
 }
 // 週の一覧は、サーバー保存の確かめが済んだころに作る
