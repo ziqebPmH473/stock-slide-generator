@@ -5132,8 +5132,8 @@ async function wkMake(btn){
     if(!specs.length){ wkStatus('選んだ場面のデータがありません','error'); return; }
     const blobs=await KV.tse.stills(specs, { onProgress:(n, all)=>wkStatus(`画像を作っています… ${n}/${all}`) });
     wkClearOut();
-    // 画像と投稿文の数値は同じ集計（p.week）から出す
-    wkOut={ week:wkMonday(dates[0]), last:dates[dates.length-1], themes:plan.map(p=>({ id:p.id, title:p.title, caption:wkCaption(p.id, p.dates, p.id==='sectors' ? !!p.week : !!(p.week&&p.week.length), p.ds), tiktok:wkTikTok(p.id, p.ds, p.week), files:p.names.map((name,i)=>{ const blob=blobs[p.from+i]; return { name, blob, url:URL.createObjectURL(blob) }; }) })) };
+    // 画像と投稿文の数値は同じ集計（p.week）から出す。投稿文の英数字・空白は半角に（ssgHalfWidth。2026-12-14）
+    wkOut={ week:wkMonday(dates[0]), last:dates[dates.length-1], themes:plan.map(p=>({ id:p.id, title:p.title, caption:ssgHalfWidth(wkCaption(p.id, p.dates, p.id==='sectors' ? !!p.week : !!(p.week&&p.week.length), p.ds)), tiktok:(tt=>({ title:ssgHalfWidth(tt.title), body:ssgHalfWidth(tt.body) }))(wkTikTok(p.id, p.ds, p.week)), files:p.names.map((name,i)=>{ const blob=blobs[p.from+i]; return { name, blob, url:URL.createObjectURL(blob) }; }) })) };
     wkRenderResult();
     const bad=Object.keys(wkBad).filter(d=>skipped.includes(d) || d===pdUsed);
     wkStatus(`✅ ${specs.length}枚できました`+(skipped.length?`（動画のデータが無い日：${skipped.map(wkMd).join('・')}）`:'')
