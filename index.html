@@ -5261,11 +5261,39 @@ const SNS_IMG_SECTIONS = [   // [動画の場面, 台本の区切り, 見出し]
   ['cover','オープニング',''], ['index','指数','📊 主要株価指数'], ['contrib','寄与度','📉 日経平均寄与度'], ['sectors','業種','📈 業種別動向'],
   ['rise','値上がり率','🔎 値上がり・値下がり銘柄'], ['fall','値下がり率','🔎 値上がり・値下がり銘柄'], ['trading','売買代金','💰 売買代金'], ['news','ニュース','📰 注目ニュース'], ['summary','まとめ','📝 まとめ'],
 ];
+// 読み替えを戻す。読みの前後の空白（「 サムコ 」の空白）は、あってもなくても戻す
 function snsImgUnread(text){
   const { rules } = ssgParseReadings((document.getElementById('autoReadings')||{}).value||'');
-  return ssgApplyReadings(text, rules.filter(r=>r.to && r.to.trim()).map(r=>({ from:r.to, to:r.from })).sort((x,y)=>y.from.length-x.from.length)).text;
+  const esc=x=>x.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+  const list=rules.map(r=>({ to:r.to.trim(), from:r.from })).filter(r=>r.to).sort((a,b)=>b.to.length-a.to.length);
+  let t=String(text||'');
+  for(const r of list) t=t.replace(new RegExp('[ 　]?'+esc(r.to)+'[ 　]?','g'), r.from);
+  return t;
 }
-const snsImgComma = t => String(t||'').replace(/(?<![\d.,])(\d{5,})(?!\d)/g, m=>Number(m).toLocaleString('ja-JP'));
+// 書き言葉にそろえる表（読み上げ用の言い方 → 投稿文の書き方）。上から順に当てる。once＝最初の1か所だけ
+const SNS_IMG_WRITTEN = [
+  { from:'アメリカの', to:'米' }, { from:'アメリカ', to:'米国' },
+  { from:/消費者物価指数(?!（CPI）)/, to:'消費者物価指数（CPI）', once:true },
+  { from:'連邦準備制度理事会', to:'FRB' }, { from:'連邦公開市場委員会', to:'FOMC' },
+];
+// 読み上げ用の表記を、文章として読む表記に直す（AI は使わない）
+function snsImgPolish(text){
+  let t=String(text||'');
+  // 全角の英数字・＆・％と全角の空白は半角に（ＦＯＯＤ　＆　ＬＩＦＥ → FOOD & LIFE。2026-12-14 すみぽん「英数字・スペースは半角に」）
+  t=t.replace(/[Ａ-Ｚａ-ｚ０-９＆％]/g, c=>String.fromCharCode(c.charCodeAt(0)-0xFEE0)).replace(/　/g, ' ');
+  // 円と銭（5万7564円61銭 → 57,564.61円、2249円43銭 → 2,249.43円）、万と円（5万7564円 → 57,564円）
+  const n=v=>Number(v).toLocaleString('ja-JP');
+  t=t.replace(/(\d+)万(\d{1,4})円(\d{1,2})銭/g, (_,a,b,c)=>`${n(+a*10000+ +b)}.${c.padStart(2,'0')}円`)
+     .replace(/(?<![\d万])(\d+)円(\d{1,2})銭/g, (_,a,c)=>`${n(a)}.${c.padStart(2,'0')}円`)
+     .replace(/(\d+)万(\d{1,4})円/g, (_,a,b)=>`${n(+a*10000+ +b)}円`);
+  // 4けた以上の数にカンマ（9952億円 → 9,952億円）。年（2026年）は付けない
+  t=t.replace(/(?<![\d.,])(\d{4,})(?![\d年])/g, m=>n(m));
+  for(const w of SNS_IMG_WRITTEN){
+    if(typeof w.from==='string') t=w.once ? t.replace(w.from, w.to) : t.split(w.from).join(w.to);
+    else t=t.replace(w.once ? w.from : new RegExp(w.from.source, 'g'), w.to);
+  }
+  return t;
+}
 function snsImgScriptParts(saved){
   const nar=(saved && saved.settings && saved.settings.narration) || {};
   const snap=snsImgScriptOrig();
@@ -5278,14 +5306,15 @@ function snsImgScriptParts(saved){
     let t;
     if(!edited && sa && so && so[tag] && String(sa[tag]||'').trim()===src) t=so[tag];   // 読み替える前の控え
     else t=snsImgUnread(edited ? txt : (src||txt));
-    t=snsImgComma(t).trim(); if(!t) continue;
+    t=t.trim(); if(!t) continue;
     out.push({ id, head, text:t });
   }
   return out;
 }
 function snsImgScriptCaption(d, saved, fallback){
   const parts=snsImgScriptParts(saved); if(!parts.length) return fallback;
-  const L=[`📊【東証マーケット振り返り】${wkMd(d.date)}`];   // サムネの文言・スワイプの案内・大引けの注記は入れない（2026-12-14 すみぽん）
+  const md=d.date.split('-').map(Number);
+  const L=[`📊 ${md[1]}月${md[2]}日（${WK_WD[new Date(d.date+'T00:00:00').getDay()]}）東証マーケット振り返り`];   // サムネの文言・スワイプの案内・大引けの注記は入れない（2026-12-14 すみぽん）
   let last='';
   for(const p of parts){
     L.push('');
@@ -5296,7 +5325,9 @@ function snsImgScriptCaption(d, saved, fallback){
   // ハッシュタグは今までの投稿文の最後の行（銘柄＋定型＋⚙設定の固定ハッシュタグ）をそのまま使う
   const tags=String(fallback||'').trim().split('\n').pop();
   if(tags && tags.trim().startsWith('#')) L.push('', tags);
-  return ssgShortHoldings(L.join('\n'), window.MEIGARA_DICT);
+  // 書き言葉への直し（CPI の注記は全体で1回だけ）は、つないだあとの全文に当てる。ハッシュタグの行は直さない
+  const body=L.join('\n'), tagLine=tags && tags.trim().startsWith('#') ? '\n\n'+tags : '';
+  return ssgShortHoldings(snsImgPolish(tagLine ? body.slice(0, -tagLine.length) : body)+tagLine, window.MEIGARA_DICT);
 }
 async function snsImgMake(btn){
   const saved=vidLoadSaved();
