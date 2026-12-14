@@ -139,11 +139,7 @@ async function load(){
 // dot の作業の経緯（2026-12-14 すみぽん「最後になにをしたか・FC の件数・経緯」）。/api/admin?bot=1
 let BOTINFO = null;
 async function loadBot(){
-  const q = new URLSearchParams({ bot:'1' });
-  const jp = $('botJp'), us = $('botUs');
-  if(jp && jp.value) q.set('jp', jp.value);
-  if(us && us.value) q.set('us', us.value);
-  const r = await fetch('/api/admin?' + q, { cache:'no-store' }).catch(()=>null);
+  const r = await fetch('/api/admin?bot=1', { cache:'no-store' }).catch(()=>null);
   const d = r ? await r.json().catch(()=>({ ok:false, error:'HTTP '+r.status })) : { ok:false, error:'つながりませんでした' };
   BOTINFO = d;
   const box = $('botInfo'); if(box) box.innerHTML = botHtml();
@@ -180,9 +176,18 @@ function lastHtml(f, groups){
   if(f.finished) h += `<br>完了：${jstTime(f.finished.at)}${f.finished.model ? '（'+esc(f.finished.model)+'）' : ''}`;
   return h;
 }
-function daySel(id, side){
-  const opts = (side.days||[]).map(d=>`<option ${d===side.date?'selected':''}>${d}</option>`).join('');
-  return opts ? `<select id="${id}" onchange="loadBot()">${opts}</select>` : '（保存なし）';
+// 1日分（東証版・米国版）。open なら経緯まで開いて出す。閉じるときは日の見出しだけ
+function dayHtml(x, open, isToday, body){
+  const head = `${x.date.slice(5).replace('-','/')}${isToday ? '（今日）' : ''}　版 ${x.rev}・保存 ${jstTime(x.updatedAt)}${x.flow && x.flow.last ? '・最後：' + esc(x.flow.last.button) : ''}`;
+  return `<details class="botday" ${open?'open':''}><summary style="cursor:pointer;margin:6px 0 2px">${head}</summary>${body}</details>`;
+}
+// 今日の作業が始まっていたら今日だけ開く（昨日以前は閉じる）。まだなら、いちばん新しい日を開く
+function marketHtml(title, side, body){
+  const days = side.days || [];
+  if(!days.length) return `<div style="margin-top:8px"><b>${title}</b>　<span class="note">（保存なし）</span></div>`;
+  const hasToday = days.some(x=>x.date===side.today);
+  return `<div style="margin-top:8px"><b>${title}</b>${hasToday ? '' : `　<span class="note">今日${side.today ? '（'+esc(side.today.slice(5).replace('-','/'))+'）' : ''}の作業はまだありません</span>`}` +
+    days.map((x,i)=>{ const isToday = x.date===side.today; const open = hasToday ? isToday : i===0; return dayHtml(x, open, isToday, body(x, open)); }).join('') + '</div>';
 }
 function botHtml(){
   const d = BOTINFO;
@@ -191,27 +196,21 @@ function botHtml(){
   const G = d.groups || {};
   const yes = v => v ? '<span class="ok">済</span>' : '<span style="color:var(--muted)">まだ</span>';
   let h = '<div style="margin-top:10px;border-top:1px solid var(--border);padding-top:8px"><b>🤖 dot の作業の経緯</b>';
-  // 東証版
-  const jp = d.jp || {}, jf = jp.flow;
-  h += `<div style="margin-top:8px"><b>東証版</b> ${daySel('botJp', jp)}${jp.exists ? `　版 ${jp.rev}・保存 ${jstTime(jp.updatedAt)}` : ''}`;
-  if(jf){
-    h += `<div class="note" style="color:var(--text)">${lastHtml(jf, G)}</div>`;
-    h += '<div class="scroll"><table class="lim"><tr><th>組</th><th>CK</th><th>FCCK</th><th>修正</th><th>FC</th></tr>' +
-      Object.keys(G).map(g=>{ const c=(jf.counts||{})[g]||{}; return `<tr><td>${esc(G[g])}</td><td>${c.ck||0}</td><td>${c.fcck||0}</td><td>${c.fix||0}</td><td>${yes((jf.done||{})[g])}</td></tr>`; }).join('') + '</table></div>';
-    h += `<details><summary class="note" style="cursor:pointer">経緯（${(jp.log||[]).length}件・新しい順）</summary>${stepsHtml(jp.log, G)}</details>`;
-  }
-  h += '</div>';
-  // 米国版
-  const us = d.us || {}, uf = us.flow;
-  h += `<div style="margin-top:10px"><b>米国版</b> ${daySel('botUs', us)}${us.exists ? `　版 ${us.rev}・保存 ${jstTime(us.updatedAt)}` : ''}`;
-  if(uf){
-    const c = uf.counts || {};
-    h += `<div class="note" style="color:var(--text)">${lastHtml(uf, G)}</div>`;
-    h += `<div class="scroll"><table class="lim"><tr><th>CK</th><th>FCCK</th><th>修正</th><th>FC</th><th>データ</th><th>レポート</th><th>台本</th><th>サムネ案</th><th>動画</th><th>一言・まとめ</th></tr><tr><td>${c.ck||0}</td><td>${c.fcck||0}</td><td>${c.fix||0}</td><td>${yes(uf.fcDone)}</td>` +
-      ['data','report','script','sns','video','screen'].map(k=>`<td>${yes((uf.has||{})[k])}</td>`).join('') + '</tr></table></div>';
-    h += `<details><summary class="note" style="cursor:pointer">経緯（${(us.log||[]).length}件・新しい順）</summary>${stepsHtml(us.log, G)}</details>`;
-  }
-  h += '</div>';
+  h += marketHtml('東証版', d.jp || {}, (x, open) => {
+    const f = x.flow; if(!f) return '';
+    return `<div class="note" style="color:var(--text)">${lastHtml(f, G)}</div>` +
+      '<div class="scroll"><table class="lim"><tr><th>組</th><th>CK</th><th>FCCK</th><th>修正</th><th>FC</th></tr>' +
+      Object.keys(G).map(g=>{ const c=(f.counts||{})[g]||{}; return `<tr><td>${esc(G[g])}</td><td>${c.ck||0}</td><td>${c.fcck||0}</td><td>${c.fix||0}</td><td>${yes((f.done||{})[g])}</td></tr>`; }).join('') + '</table></div>' +
+      `<details ${open?'open':''}><summary class="note" style="cursor:pointer">経緯（${(x.log||[]).length}件・新しい順）</summary>${stepsHtml(x.log, G)}</details>`;
+  });
+  h += marketHtml('米国版', d.us || {}, (x, open) => {
+    const f = x.flow; if(!f) return '';
+    const c = f.counts || {};
+    return `<div class="note" style="color:var(--text)">${lastHtml(f, G)}</div>` +
+      `<div class="scroll"><table class="lim"><tr><th>CK</th><th>FCCK</th><th>修正</th><th>FC</th><th>データ</th><th>レポート</th><th>台本</th><th>サムネ案</th><th>動画</th><th>一言・まとめ</th></tr><tr><td>${c.ck||0}</td><td>${c.fcck||0}</td><td>${c.fix||0}</td><td>${yes(f.fcDone)}</td>` +
+      ['data','report','script','sns','video','screen'].map(k=>`<td>${yes((f.has||{})[k])}</td>`).join('') + '</tr></table></div>' +
+      `<details ${open?'open':''}><summary class="note" style="cursor:pointer">経緯（${(x.log||[]).length}件・新しい順）</summary>${stepsHtml(x.log, G)}</details>`;
+  });
   // 入口の呼び出し（失敗・止めたものも）
   const calls = d.calls || [];
   h += `<details style="margin-top:8px"><summary class="note" style="cursor:pointer">dot の入口の直近の呼び出し（${d.callsDate ? esc(d.callsDate) + '・' : ''}${calls.length}件・失敗や止めた理由も）</summary>` +
