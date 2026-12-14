@@ -4219,7 +4219,7 @@ async function ssgSyncSameAsServer(day){
   }catch(e){ return false; }
 }
 // 書き出しの最中か（動画の部品の書き出しボタンが「中止（○%）」になっているあいだ）
-function ssgExportingNow(){ return [...document.querySelectorAll('#vidExportSlot button, #vidExportSlotV button')].some(b=>/^中止（/.test(b.textContent||'')); }
+function ssgExportingNow(){ return [...document.querySelectorAll('#vidExportSlot button, #vidExportSlotV button, #usVidExport button, #usVidExportV button')].some(b=>/^中止（/.test(b.textContent||'')); }
 // 書き出しの前に、サーバーにこの端末と違う版が無いか確かめる（2026-12-14 すみぽん「書き出し中は読みにいかない。書き出しの前には確認」）。
 // 違う版があれば聞く。OK＝読み込む（書き出しはしない）→ false。キャンセル・確かめられない＝このまま書き出す → true
 async function ssgSyncBeforeExport(){

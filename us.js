@@ -612,13 +612,31 @@ function usInit(){
     usRestore(); usFillSettings(); usModelInit(); usRenderAll();
     usStep(US.step || '1');
     usSyncBoot().then(() => usSyncList());
+    // 書き出しの前に、サーバーにこの端末と違う版が無いか確かめる（2026-12-14。東証版と同じ）
+    let usExportPass = false;
+    document.addEventListener('click', (e) => {
+      if(usExportPass) return;
+      const btn = e.target && e.target.closest && e.target.closest('#usVidExport button, #usVidExportV button');
+      if(!btn || btn.disabled || !/横動画|縦動画/.test(btn.textContent || '')) return;   // 書き出しのボタンだけ（中止は聞かない）
+      e.preventDefault(); e.stopImmediatePropagation();
+      const slot = btn.closest('#usVidExport, #usVidExportV'), idx = [...slot.querySelectorAll('button')].indexOf(btn);
+      usSyncBeforeExport().then(go => {
+        if(!go) return;
+        const b = slot.querySelectorAll('button')[idx]; if(!b) return;
+        usExportPass = true; try{ b.click(); }finally{ usExportPass = false; }
+      });
+    }, true);
     for(const id of ['usVidExport', 'usVidExportV']){ const el = document.getElementById(id); if(el) el.addEventListener('click', (e) => { if(e.target && e.target.closest && e.target.closest('button')) usExportMark(); }, true); }
     if(US.script) usStatus('usScriptStatus', `${usScriptChars()}文字（約${Math.round(usScriptChars() / 7)}秒）`);
     if(!US.cal) usFetchCalendar().then(() => usDateRefresh(false));   // 休みのカレンダーがまだ無い端末（直近の日の計算に使う）
     // ブラウザのタブに戻ってきたとき（開いたまま日が変わっていないか）
     document.addEventListener('visibilitychange', () => {
       const tab = document.getElementById('tabUs');
-      if(document.visibilityState === 'visible' && tab && tab.classList.contains('active')) usDateRefresh(false);
+      if(document.visibilityState === 'visible' && tab && tab.classList.contains('active')){
+        usDateRefresh(false);
+        // 別の端末から戻ってきたとき、サーバーに違う版があれば知らせる。書き出しの最中は読みにいかない（2026-12-14。東証版と同じ）
+        if(!(typeof ssgExportingNow === 'function' && ssgExportingNow())) usSyncCheckRemote().catch(() => {});
+      }
     });
   }
   usDateRefresh(true);
@@ -919,17 +937,18 @@ async function usSyncPush(force, allowShrink){
   try{
     const sync = usSyncGet();
     const prevAudio = (sync.date === date && sync.audio) || {};
-    const audio = {};
-    for(const r of await usAudioRows(date).catch(() => [])){
-      const v = r.value || {}; if(!(v.blob instanceof Blob)) continue;
-      const sig = `${v.text || ''}|${v.seconds ?? ''}|${v.speed || ''}|${v.blob.size}`;
-      audio[r.key] = sig;
-      if(prevAudio[r.key] === sig) continue;
+    const { doc, blobs } = await usSyncDoc(date);
+    const audio = doc.audio;
+    // 前に送ったものと同じなら送らない（2026-12-14。東証版と同じく、定期的に確かめても新しい版を作らない）
+    const docSig = await ssgHexStr(JSON.stringify(doc));
+    if(!force && sync.date === date && sync.sig === docSig) return true;
+    for(const [key, v] of Object.entries(blobs)){
+      const sig = audio[key];
+      if(prevAudio[key] === sig) continue;
       usSyncStatus('☁ 音声を保存中…');
-      const res = await fetch(`/api/us-state?date=${date}&audio=${encodeURIComponent(r.key)}`, { method: 'PUT', headers: { 'Content-Type': v.blob.type || 'audio/wav', 'X-Text': encodeURIComponent(String(v.text || '').slice(0, 600)), 'X-Seconds': String(v.seconds ?? ''), 'X-Speed': String(v.speed || '') }, body: v.blob });
+      const res = await fetch(`/api/us-state?date=${date}&audio=${encodeURIComponent(key)}`, { method: 'PUT', headers: { 'Content-Type': v.blob.type || 'audio/wav', 'X-Text': encodeURIComponent(String(v.text || '').slice(0, 600)), 'X-Seconds': String(v.seconds ?? ''), 'X-Speed': String(v.speed || '') }, body: v.blob });
       if(!res.ok) throw new Error(`音声の保存に失敗（HTTP ${res.status}）`);
     }
-    const doc = { state: JSON.parse(localStorage.getItem(US_STATE_KEY) || 'null'), video: JSON.parse(localStorage.getItem('ssgus_video') || 'null'), audio };
     // 中身が何も無いときは保存しない（2026-11-14。数え方はサーバーの functions/api/us-state.js の amount と同じ）
     { let n = 0; for(const v of Object.values(doc.state || {})){ const t = typeof v === 'string' ? v : JSON.stringify(v ?? ''); if(t && t.trim().length >= 50) n++; } if(doc.video) n++; n += Object.keys(audio).length;
       if(n === 0){ usSyncStatus(`☁ ${date} はまだ中身が無いので、保存していません`); return 'empty'; } }
@@ -944,15 +963,83 @@ async function usSyncPush(force, allowShrink){
       else usSyncStatus(`☁ サーバーの ${date} の作業のほうが中身が多いので、上書きしていません（読み込むときは ⚙設定の一覧の「開く」）`, 'error');
       return false;
     }
-    if(res.status === 409){ usSyncStatus(`⚠ 別の端末が ${usSyncHm(d.updatedAt)} に保存しています。上書きしていません（⚙設定の「サーバー保存」で開くか上書きを選んでください）`, 'error'); return false; }
+    if(res.status === 409){
+      // 別の端末が先に保存していた（2026-12-14。東証版と同じく聞く）。中身が同じなら聞かずに番号だけ合わせる
+      if(await usSyncSameAsServer(date)){ usSyncStatus(`☁ ${date} の保存と同じ内容です（${usSyncHm(d.updatedAt)}）`, 'ok'); return true; }
+      if(confirm(`米国版：別の端末で、${date} の作業が新しく保存されています（${usSyncHm(d.updatedAt)}）。\nOK：そちらの内容に置き換えて読み込み直す\nキャンセル：この端末の内容でサーバーを上書きする`)){
+        usSyncBusy = false;
+        try{ await usSyncOpen(date, false); }catch(e){ usSyncStatus('❌ ' + e.message, 'error'); }
+        return false;
+      }
+      usSyncBusy = false; return await usSyncPush(true);
+    }
     if(res.status === 403 || res.status === 503){ usSyncOff = d.error || `HTTP ${res.status}`; usSyncStatus('☁ サーバー保存は使えません（' + usSyncOff + '）'); return false; }
     if(!res.ok || !d.ok) throw new Error(d.error || `HTTP ${res.status}`);
-    usSyncSet({ date, rev: d.rev, audio });
+    usSyncSet({ date, rev: d.rev, audio, sig: docSig });
     usSyncFetchMark = false;
     usSyncStatus(`☁ ${usSyncHm(d.updatedAt)} にサーバーへ保存しました（${date}）`, 'ok');
     return true;
   }catch(e){ usSyncStatus('☁ 保存できませんでした：' + e.message, 'error'); return false; }
   finally{ usSyncBusy = false; if(usSyncAgain){ usSyncAgain = false; usSyncKick(); } }
+}
+// 送る作業の中身（音声は text・seconds・速さ・大きさの目印だけ。blobs は送るときに使う音声）
+async function usSyncDoc(date){
+  const audio = {}, blobs = {};
+  for(const r of await usAudioRows(date).catch(() => [])){
+    const v = r.value || {}; if(!(v.blob instanceof Blob)) continue;
+    audio[r.key] = `${v.text || ''}|${v.seconds ?? ''}|${v.speed || ''}|${v.blob.size}`;
+    blobs[r.key] = v;
+  }
+  return { doc: { state: JSON.parse(localStorage.getItem(US_STATE_KEY) || 'null'), video: JSON.parse(localStorage.getItem('ssgus_video') || 'null'), audio }, blobs };
+}
+// 版の番号が違っても、サーバーの中身がこの端末と同じなら「別の版」とは扱わない（2026-12-14。東証版の ssgSyncSameAsServer と同じ）。
+// 同じなら、サーバーの版の番号をこの端末に写して true
+async function usSyncSameAsServer(date){
+  try{
+    const r = await (await fetch(`/api/us-state?date=${date}`, { cache: 'no-store' })).json();
+    if(!r.ok || !r.doc) return false;
+    const { doc } = await usSyncDoc(date);
+    const mine = JSON.stringify(doc);
+    if(JSON.stringify(r.doc) !== mine) return false;
+    usSyncSet({ date, rev: r.rev, audio: doc.audio, sig: await ssgHexStr(mine) });
+    return true;
+  }catch(e){ return false; }
+}
+// 知らせ（画面の上。読み込むかは人が決める。東証版の ssgSyncNotice と同じ形）
+function usSyncNotice(msg, date){
+  let el = document.getElementById('usSyncNotice');
+  if(!el){ el = document.createElement('div'); el.id = 'usSyncNotice'; el.style.cssText = 'position:fixed;top:56px;left:50%;transform:translateX(-50%);z-index:9998;max-width:calc(100% - 32px);background:#1e3a5f;color:#e2e8f0;border:1px solid #3b82f6;border-radius:8px;padding:8px 12px;font-size:12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;box-shadow:0 4px 12px rgba(0,0,0,.4);'; document.body.appendChild(el); }
+  el.innerHTML = `<span>${autoEsc(msg)}</span><button class="btn-mini" onclick="usSyncNoticeHide();usSyncOpenBtn('${autoEsc(date)}')">読み込む</button><button class="btn-mini" onclick="usSyncNoticeHide()">このまま続ける</button>`;
+}
+function usSyncNoticeHide(){ const el = document.getElementById('usSyncNotice'); if(el) el.remove(); }
+// 開いたとき・戻ってきたとき：サーバーにこの端末と違う版があれば知らせる（読み込みは手動）。違う版があれば true
+async function usSyncCheckRemote(){
+  const cur = usSyncDate(); if(!cur || usSyncOff || usSyncBusy) return false;
+  const r = await (await fetch('/api/us-state', { cache: 'no-store' })).json();
+  if(!r.ok) return false;
+  const same = (r.days || []).find(d => d.date === cur); if(!same) return false;
+  const sync = usSyncGet();
+  if(same.rev === (sync.date === cur ? (sync.rev || 0) : 0) || await usSyncSameAsServer(cur)){ usSyncNoticeHide(); return false; }
+  usSyncStatus(`☁ 自分のサーバー保存に ${cur} の別の版があります（${usSyncHm(same.updatedAt)}）。読み込むときは ⚙設定の一覧の「開く」`, 'error');
+  usSyncNotice(`☁ 米国版：自分のサーバー保存に ${usDateJa(cur)} の作業があります（${usSyncHm(same.updatedAt)} 保存）。この端末の内容とは違います。`, cur);
+  return true;
+}
+// 書き出しの前に、サーバーにこの端末と違う版が無いか確かめる（2026-12-14。東証版の ssgSyncBeforeExport と同じ）。
+// OK＝読み込む（書き出しはしない）→ false。キャンセル・確かめられない＝このまま書き出す → true
+async function usSyncBeforeExport(){
+  const cur = usSyncDate(); if(!cur || usSyncOff || usSyncBusy) return true;
+  let same = null;
+  try{
+    const r = await Promise.race([fetch('/api/us-state', { cache: 'no-store' }).then(x => x.json()), new Promise(res => setTimeout(() => res(null), 5000))]);
+    if(!r || !r.ok) return true;
+    same = (r.days || []).find(d => d.date === cur);
+  }catch(e){ return true; }
+  const sync = usSyncGet();
+  if(!same || same.rev === (sync.date === cur ? (sync.rev || 0) : 0) || await usSyncSameAsServer(cur)) return true;
+  if(!confirm(`米国版：サーバーに ${usDateJa(cur)} の別の版があります（${usSyncHm(same.updatedAt)} 保存）。この端末の内容とは違います。\nOK：そちらを読み込む（書き出しはしません。読み込んだあと、もう一度書き出してください）\nキャンセル：この端末の内容のまま書き出す`)) return true;
+  usSyncNoticeHide();
+  try{ await usSyncOpen(cur, false); }catch(e){ usSyncStatus('❌ ' + e.message, 'error'); }
+  return false;
 }
 function usSyncHm(iso){ const d = new Date(iso); return isNaN(d) ? '' : d.toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }); }
 async function usSyncRemoteRev(date){ try{ const r = await (await fetch('/api/us-state', { cache: 'no-store' })).json(); const x = (r.days || []).find(d => d.date === date); return x ? x.rev : 0; }catch(e){ return 0; } }
@@ -1047,7 +1134,14 @@ async function usSyncForce(){
   await usSyncPush(true);
 }
 // 開いたとき：自分のサーバー保存を確かめて知らせるだけ（読み込みは ⚙設定の一覧から手動。2026-11-16）
+let usSyncTimersOn = false;
 async function usSyncBoot(){
+  // 20秒ごと・画面を裏に回したときにも保存する（変わっていなければ送らない。2026-12-14。東証版と同じ）
+  if(!usSyncTimersOn && !(typeof SSG_NOSYNC!=='undefined' && SSG_NOSYNC)){
+    usSyncTimersOn = true;
+    setInterval(() => { if(document.visibilityState === 'visible' && usSyncDate() && !usSyncOff) usSyncPush(false); }, 20000);
+    document.addEventListener('visibilitychange', () => { if(document.visibilityState === 'hidden' && usSyncDate() && !usSyncOff) usSyncPush(false); });
+  }
   // URL に ?nosync を付けて開くと、サーバー保存を止める（東証版と同じ。この端末の内容をそのまま残す）
   if(typeof SSG_NOSYNC!=='undefined' && SSG_NOSYNC){ usSyncOff = '止めています（URL の ?nosync）'; usSyncStatus('☁ サーバー保存を止めています（URL の ?nosync）'); return; }
   try{
@@ -1059,7 +1153,7 @@ async function usSyncBoot(){
     // 読み込みは手動（2026-11-16 すみぽん「手動で読み込むように」）。知らせるだけ
     if(!cur && days[0]) return usSyncStatus(`☁ 自分のサーバー保存に ${days[0].date} の作業があります。続きから作業するときは ⚙設定の一覧の「開く」`);
     const same = days.find(d => d.date === cur);
-    if(same && same.rev > (sync.date === cur ? (sync.rev || 0) : 0)) return usSyncStatus(`☁ 自分のサーバー保存に、この端末より新しい ${cur} の作業があります（${usSyncHm(same.updatedAt)}）。読み込むときは ⚙設定の一覧の「開く」`, 'error');
+    if(same && await usSyncCheckRemote()) return;   // 違う版があれば知らせる（2026-12-14。東証版と同じ）
     if(cur && !same) usSyncKick();   // サーバーにまだ無い回は送っておく
   }catch(e){}
 }

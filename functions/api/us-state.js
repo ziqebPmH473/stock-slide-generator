@@ -178,6 +178,8 @@ export async function putUsState(bucket, date, body) {
   const curObj = await bucket.get(`us/${date}/state.json`);
   const cur = curObj ? await curObj.json() : null;
   const have = cur ? Number(cur.rev) || 0 : 0;
+  // 中身が今の版と同じなら、新しい版を作らない（2026-12-14。東証版の /api/state と同じ）
+  if (cur && JSON.stringify(cur.doc || {}) === JSON.stringify(body.doc || {})) return res({ ok: true, rev: have, updatedAt: cur.updatedAt, same: true });
   if (!body.force && have !== (Number(body.baseRev) || 0)) return res({ ok: false, conflict: true, rev: have, updatedAt: cur && cur.updatedAt }, 409);
   // 前の作業より大きく減る（半分以下になる）保存は、allowShrink が無ければ上書きしない（前の作業はサーバーに残る）
   if (cur && !body.allowShrink) {
