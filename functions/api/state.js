@@ -148,6 +148,10 @@ export async function putManifest(bucket, date, body) {
   const curObj = await bucket.get(`m/${date}.json`);
   const cur = curObj ? await curObj.json() : null;
   const have = cur ? Number(cur.rev) || 0 : 0;
+  // 中身が今の版と同じなら、新しい版を作らない（2026-12-14 すみぽん「何も変えていないのに、別の端末で『読み込む？』と聞かれる」）
+  if (cur && cur.ls === body.ls && JSON.stringify(cur.idb || {}) === JSON.stringify(body.idb || {}) && (cur.baseDate || '') === String(body.baseDate || '')) {
+    return { body: { ok: true, rev: have, updatedAt: cur.updatedAt, same: true }, status: 200 };
+  }
   if (!body.force && have !== (Number(body.baseRev) || 0)) {
     return { body: { ok: false, conflict: true, rev: have, updatedAt: cur && cur.updatedAt }, status: 409 };
   }

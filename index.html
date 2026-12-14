@@ -2145,6 +2145,7 @@ function renderVThumbPreview(){
 async function downloadVThumb(btn, ratioId, statusId){
   const st=document.getElementById(statusId||'vThumbStatus') || document.getElementById('status');
   if(!vThumbTexts().some(t=>t&&t.trim())){ if(st) st.textContent='サムネ文言が空です'; return; }
+  if(!await ssgSyncBeforeExport()) return;   // 書き出しの前に、サーバーの別の版を確かめる（2026-12-14）
   if(!vThumbConfirm()) return;
   const key=((document.getElementById(ratioId||'vThumbRatio')||{}).value)||'916';
   const sz=VTHUMB_SIZES[key];
@@ -2410,6 +2411,7 @@ async function downloadSlide(s){
 }
 
 async function downloadZip(){
+  if(!await ssgSyncBeforeExport()) return;   // 書き出しの前に、サーバーの別の版を確かめる（2026-12-14）
   const btn=document.getElementById('downloadBtn');
   const status=document.getElementById('status');
   const container=document.getElementById('renderTarget');
@@ -4203,6 +4205,37 @@ function ssgLoadingShow(msg, cancellable){
 }
 function ssgLoadingHide(){ if(ssgApplying) return; const el=document.getElementById('ssgLoading'); if(el) el.style.display='none'; }
 function ssgLoadingCancel(){ ssgLoadCancelled=true; ssgLoadingHide(); }
+// 版の番号が違っても、サーバーの中身がこの端末と同じなら「別の版」とは扱わない（2026-12-14 すみぽん「何も更新していないのに、読み込む？と聞いてくる」）。
+// 同じなら、サーバーの版の番号をこの端末に写して true
+async function ssgSyncSameAsServer(day){
+  try{
+    const r=await ssgSyncApi(`date=${day}`); if(!r.ok || !r.manifest) return false;
+    const m=r.manifest, names=[m.ls].concat(...Object.values(m.idb||{}).map(rows=>rows.map(x=>x.part))).sort();
+    const c=await ssgSyncCollect();
+    const mine=ssgSyncNames(c);
+    if(names.length!==mine.length || names.some((x,i)=>x!==mine[i]) || (m.baseDate||'')!==c.baseDate) return false;
+    ssgSyncSet(Object.assign(ssgSyncGet(), { day, rev:m.rev, parts:names, baseDate:m.baseDate||'' }));
+    return true;
+  }catch(e){ return false; }
+}
+// 書き出しの最中か（動画の部品の書き出しボタンが「中止（○%）」になっているあいだ）
+function ssgExportingNow(){ return [...document.querySelectorAll('#vidExportSlot button, #vidExportSlotV button')].some(b=>/^中止（/.test(b.textContent||'')); }
+// 書き出しの前に、サーバーにこの端末と違う版が無いか確かめる（2026-12-14 すみぽん「書き出し中は読みにいかない。書き出しの前には確認」）。
+// 違う版があれば聞く。OK＝読み込む（書き出しはしない）→ false。キャンセル・確かめられない＝このまま書き出す → true
+async function ssgSyncBeforeExport(){
+  if(!ssgSyncReady || ssgSyncOff || ssgSyncBusy) return true;
+  const s=ssgSyncGet(); const day=s.day||ssgBizDay();
+  let d=null;
+  try{
+    const lst=await Promise.race([ssgSyncApi(''), new Promise(r=>setTimeout(()=>r(null), 5000))]);
+    if(!lst || !lst.ok) return true;
+    d=(lst.days||[]).find(x=>x.date===day);
+  }catch(e){ return true; }
+  if(!d || (s.rev||0)===d.rev || s.force || await ssgSyncSameAsServer(day)) return true;
+  if(!confirm(`サーバーに ${day} の別の版があります（${ssgSyncHm(d.updatedAt)} 保存）。この端末の内容とは違います。\nOK：そちらを読み込む（書き出しはしません。読み込んだあと、もう一度書き出してください）\nキャンセル：この端末の内容のまま書き出す`)) return true;
+  try{ await ssgSyncLoad(day); }catch(e){ ssgLoadingHide(); ssgSyncStatus('☁ 読み込めませんでした：'+e.message, 'error'); }
+  return false;
+}
 async function ssgSyncCheckRemote(boot){
   if(ssgSyncBusy) return;
   ssgSyncBusy=true;
@@ -4229,7 +4262,7 @@ async function ssgSyncCheckRemote(boot){
       return;
     }
     if(s.force){ ssgSyncSet(Object.assign(s, { rev:d.rev, on:true })); ssgSyncKick(); return; }   // 取込の直後など：この端末の内容でサーバーを上書きする
-    if((s.rev||0)===d.rev){ ssgSyncStatus(`☁ ${day} の保存と同じ内容です（${ssgSyncHm(d.updatedAt)}）`, 'ok'); return; }
+    if((s.rev||0)===d.rev || await ssgSyncSameAsServer(day)){ ssgSyncStatus(`☁ ${day} の保存と同じ内容です（${ssgSyncHm(d.updatedAt)}）`, 'ok'); return; }
     // 読み込みは手動（2026-11-16 すみぽん「手動で読み込むように」）。サーバーのほうが新しくても置き換えず、知らせるだけ
     ssgSyncStatus(`☁ 自分のサーバー保存に ${day} の別の版があります（${ssgSyncHm(d.updatedAt)}）。読み込むときは ⚙設定の一覧の「開く」`);
     ssgSyncNotice(`☁ 自分のサーバー保存に ${day} の作業があります（${ssgSyncHm(d.updatedAt)} 保存）。この端末の内容とは違います。`, day);
@@ -4418,7 +4451,7 @@ function ssgSyncBoot(){
   setInterval(()=>{ if(document.visibilityState==='visible') ssgSyncTick(); }, 20000);   // 動画の部品が IndexedDB に置く音声などは、ここで拾う
   document.addEventListener('visibilitychange', ()=>{
     if(document.visibilityState==='hidden') ssgSyncTick();
-    else if(ssgSyncReady && !ssgSyncOff) ssgSyncCheckRemote(false);
+    else if(ssgSyncReady && !ssgSyncOff && !ssgExportingNow()) ssgSyncCheckRemote(false);   // 書き出しの最中は読みにいかない（保存は続ける。2026-12-14）
   });
 }
 
@@ -4682,6 +4715,22 @@ function vidEnsureThumbs(){
 });
 // MP4 の書き出しボタンを押したとき、サムネが古ければ先に作り直してから書き出す
 let vidExportPass=false;
+// 動画の書き出しの前に、サーバーにこの端末と違う版が無いか確かめる（2026-12-14）。下の確かめより先に聞き、このまま書き出すならボタンを押し直す
+let ssgExportPass=false;
+document.addEventListener('click', e=>{
+  if(ssgExportPass || vidExportPass) return;
+  const btn=e.target && e.target.closest && e.target.closest('#vidExportSlot button, #vidExportSlotV button');
+  if(!btn || btn.disabled || !/横動画|縦動画/.test(btn.textContent||'')) return;   // 書き出しのボタンだけ（中止は聞かない）
+  e.preventDefault(); e.stopImmediatePropagation();
+  const slot=btn.closest('#vidExportSlot, #vidExportSlotV'), idx=[...slot.querySelectorAll('button')].indexOf(btn);
+  vidStatus('サーバーの保存を確かめています…');
+  ssgSyncBeforeExport().then(go=>{
+    vidStatus('');
+    if(!go) return;
+    const b=slot.querySelectorAll('button')[idx]; if(!b) return;
+    ssgExportPass=true; try{ b.click(); }finally{ ssgExportPass=false; }
+  });
+}, true);
 // 縦動画（縦サムネの画像も一緒に保存する）は、書き出す前に縦サムネの文言を確かめる（vThumbConfirm）。下の作り直しより先に聞く
 document.addEventListener('click', e=>{
   if(vidExportPass) return;
@@ -5367,6 +5416,7 @@ function snsImgScriptCaption(d, saved, fallback){
 async function snsImgMake(btn){
   const saved=vidLoadSaved();
   if(!saved || !saved.data || !/^\d{4}-\d{2}-\d{2}$/.test(saved.data.date||'')){ snsImgStatus('先に ③動画 で動画のデータを作ってください','error'); return; }
+  if(!await ssgSyncBeforeExport()) return;   // 書き出しの前に、サーバーの別の版を確かめる（2026-12-14）
   if(vThumbTexts().some(t=>t&&t.trim()) && !vThumbConfirm()) return;
   btn.disabled=true;
   try{
