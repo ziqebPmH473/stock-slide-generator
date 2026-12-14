@@ -9,6 +9,7 @@ dot（ChatGPT）がツールのボタンを押すための道具（2026-12-03）
   python3 tools/bot/ssg.py press "📝 記録（FCCKの結果）" --text-file fcck.txt [--no-issues]
   python3 tools/bot/ssg.py press "📋 作成" --group script          … ①台本（--group rest で ②サムネ/X・③スライド文章）
   python3 tools/bot/ssg.py press "✅ CK" --group script            … CK・FCCK・修正・記録も、①台本・②③ では --group を付ける
+  python3 tools/bot/ssg.py press "↩ FC を取り消す" --group script  … 終わった FC のあとに始めた CK・FCCK・修正を取り消して、終わった時点に戻す（2回目の FC をやめるとき）
   python3 tools/bot/ssg.py press "🖼 ニュース画像を添付" --image news.png   … 作った画像を dot の保存のニュース画像に入れる（PNG・JPEG・WebP、10MB まで）
   python3 tools/bot/ssg.py press "🔤 読み替えの登録" --text-file readings.txt   … 読み替えの表に足すだけ（台本は変えない）
   python3 tools/bot/ssg.py press "🔤 読み替え（台本）"            … 登録してある表を台本に当てる
@@ -23,6 +24,7 @@ dot（ChatGPT）がツールのボタンを押すための道具（2026-12-03）
   python3 tools/bot/ssg.py press "米国版 📋 AI収集プロンプト"      … プロンプトの全文を表示し、prompt.txt にも保存
   python3 tools/bot/ssg.py press "米国版 📋 貼付（AIのレポート）" --text-file report.json
   python3 tools/bot/ssg.py press "米国版 📝 記録（FCCKの結果）" --text-file fcck.txt [--no-issues]
+  python3 tools/bot/ssg.py press "米国版 ↩ FC を取り消す"          … 東証版と同じ（2回目の FC をやめて、終わった時点に戻す）
   python3 tools/bot/ssg.py press "米国版 📥 台本の書き戻し" --text-file script.txt   … 直した台本（区切りの行も含めた全文）を置く
   python3 tools/bot/ssg.py us-script                               … 米国版の台本・サムネ案・X投稿文を表示し、us-script.txt に保存
   python3 tools/bot/ssg.py us-scenes                               … 米国版の動画の場面ごとの台本を表示し、us-scenes.txt に保存

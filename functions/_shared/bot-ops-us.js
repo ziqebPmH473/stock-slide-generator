@@ -32,6 +32,7 @@ export const US_BUTTONS = {
   FCCK: "米国版 🔍 FCCK",
   REC_FCCK: "米国版 📝 記録（FCCKの結果）",
   FIX: "米国版 🔧 修正",
+  CANCEL_FC: "米国版 ↩ FC を取り消す",   // 終わった FC のあとに始めた CK・FCCK・修正を取り消し、終わった時点に戻す（2026-12-14 すみぽん）
   FINISH: "米国版 ② ファクトチェック完了",
   SNS: "米国版 サムネ案の再生成",
   SCREEN: "米国版 一言・まとめを AI で作る",
@@ -101,14 +102,21 @@ function flowOf(doc) {
   const f = (doc && doc.botFlow) || {};
   return { awaiting: f.awaiting || null, log: Array.isArray(f.log) ? f.log : [], counts: Object.assign({ ck: 0, fcck: 0, fix: 0 }, f.counts || {}), finished: f.finished || null };
 }
-const lastOf = (flow, buttons) => [...flow.log].reverse().find((x) => buttons.includes(x.button));
+// 記録のうち、「↩ FC を取り消す」で取り消した分（keep より後ろ）を除いたもの（記録そのものは消さずに残す。2026-12-14）
+function effLog(flow) {
+  let eff = [];
+  for (const x of flow.log) { if (x.button === B.CANCEL_FC) eff = eff.slice(0, x.keep); else eff.push(x); }
+  return eff;
+}
+const lastOf = (flow, buttons) => [...effLog(flow)].reverse().find((x) => buttons.includes(x.button));
 // FC が終わっているか（東証版の dot と同じ）：最後の記録が「指摘ゼロの FCCK」か、「🔧 修正」の結果の貼付
-function fcDone(flow) {
-  const last = lastOf(flow, [B.REC_CK, B.REC_FCCK, B.PASTE]);
+function fcDone(flow) { return doneOf(effLog(flow)); }
+function doneOf(log) {
+  const last = [...log].reverse().find((x) => [B.REC_CK, B.REC_FCCK, B.PASTE].includes(x.button));
   if (!last) return false;
   if (last.button === B.REC_FCCK) return last.noIssues === true;
-  const i = flow.log.lastIndexOf(last);
-  return last.button === B.PASTE && i > 0 && flow.log[i - 1].button === B.FIX;
+  const i = log.lastIndexOf(last);
+  return last.button === B.PASTE && i > 0 && log[i - 1].button === B.FIX;
 }
 export function usFlowSummary(doc) {
   const f = flowOf(doc);
@@ -199,7 +207,11 @@ export async function usPress(ctx, req) {
       out = {
         targetDate: date, prevDate: d.prevDate, fetchedAt: now, warnings,
         basis: { fx: s.fxBasis, btc: s.btcBasis },
-        markets: ((d.markets || {}).markets || []).map((r) => ({ name: r.name, value: r.value, pct: r.pct, fixed: C.usFixed(r.key), asOf: r.asOf || undefined, time: r.time || undefined, error: r.error || undefined })),
+        // time・prevTime は実際に使った5分足の終わりの時刻（日本時間）。shifted／prevShifted は引け（closeTime・prevCloseTime）ちょうどの足が無く、前後1時間の一番近い足を使った印（スライドではそのカードの左下に年月日時刻）。
+        // 前後1時間にも足が無い指標は error で、スライドに出さない（shown: false。取得は止めない。2026-12-14）
+        markets: ((d.markets || {}).markets || []).map((r) => ({ name: r.name, value: r.value, pct: r.pct, fixed: r.error ? undefined : C.usFixed(r.key), asOf: r.asOf || undefined, time: r.time || undefined,
+          prevTime: r.prevTime || undefined, closeTime: r.closeTime || undefined, prevCloseTime: r.prevCloseTime || undefined, shifted: r.shifted || undefined, prevShifted: r.prevShifted || undefined,
+          source: r.source || undefined, note: r.note || undefined, shown: !r.error, error: r.error || undefined })),
         futures: fut ? { source: fut.source, value: fut.value, change: C.usFut(fut).chg, pct: C.usFut(fut).pct, base: C.usFut(fut).base, baseLabel: C.usFut(fut).label, time: fut.time, fixed: C.usFixed("futures") } : null,
         earnings: C.usPickedEarn().map((r) => ({ symbol: r.symbol, name: r.nameJa || r.name, timing: C.usHourJa(r), dayPct: r.dayPct, afterPct: r.afterPct })),
         newsCandidates: C.usNewsCandidates().map((x) => ({ symbol: x.symbol, name: C.usJa(x.symbol, x.name), pct: x.pct, after: x.after })),
@@ -272,6 +284,23 @@ export async function usPress(ctx, req) {
       out = { prompt: ssg.AP_FIX_PROMPT, next: B.PASTE, round: flow.counts.ck, note: "修正したレポートは、AI 収集プロンプトの【出力】の形の JSON 全体で書き戻してください" };
       flow.awaiting = B.PASTE;
       log({ kind: "prompt", round: flow.counts.ck });
+      break;
+    }
+    case B.CANCEL_FC: {
+      // 終わった FC（指摘ゼロの FCCK か、修正の貼付）のあとに始めた CK・FCCK・修正を取り消して、終わった時点に戻す（2026-12-14 すみぽん）。
+      // そのあとにレポートの貼付が無いとき（＝素材が変わっていないとき）だけ。取り消した記録は消さずに残し、回数もそのまま
+      const eff = effLog(flow);
+      if (!flow.awaiting && doneOf(eff)) throw new Stop(409, "FC は終わっています（取り消すものがありません）", { done: true });
+      let keep = -1;
+      for (let k = eff.length; k > 0; k--) if ([B.REC_FCCK, B.PASTE].includes(eff[k - 1].button) && doneOf(eff.slice(0, k))) { keep = k; break; }
+      if (keep < 0) throw new Stop(409, "前に FC が終わった記録がありません（取り消して戻る先がありません）");
+      const after = eff.slice(keep);
+      if (after.some((x) => x.button === B.PASTE)) throw new Stop(409, `FC が終わったあとに「${B.PASTE}」でレポートを書き換えているので、取り消せません`);
+      const back = eff[keep - 1];
+      const dropped = after.filter((x) => [B.CK, B.REC_CK, B.FCCK, B.REC_FCCK, B.FIX].includes(x.button));
+      flow.awaiting = null;
+      log({ kind: "cancel", keep, dropped: dropped.length, back: back.at });
+      out = { back: { at: back.at, button: back.button, noIssues: back.noIssues }, dropped: dropped.map((x) => ({ at: x.at, button: x.button })), done: true, next: B.FINISH };
       break;
     }
     case B.FINISH: {

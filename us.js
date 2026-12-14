@@ -337,7 +337,9 @@ function usNoWrapTail(t){ const m = String(t || '').match(/^(\S+ \S+) (.+)$/); r
 function usWhen(r){
   const d = US.data || {};
   if(r.asOf === 'latest') return { at: `${r.time || ''} 最新`, base: `${r.prevTime || usNyCloseJst(d.prevDate)} 米国の引け` };
-  if(r.asOf === 'close') return { at: `${r.time || usNyCloseJst(r.date)} 米国の引け`, base: r.prevTime || usNyCloseJst(d.prevDate) };
+  // 引けちょうどの5分足が無く前後の足を使ったときは、その時刻（2026-12-14。スライドではカードの左下に出る）
+  if(r.asOf === 'close') return { at: r.shifted ? `${r.time} 引け（${r.closeTime || ''}）の足が無いため` : `${r.time || usNyCloseJst(r.date)} 米国の引け`,
+    base: r.prevShifted ? `${r.prevTime}（引け ${r.prevCloseTime || ''} の足が無いため）` : (r.prevTime || usNyCloseJst(d.prevDate)) };
   if(r.source === '日経') return { at: `${r.time || ''} 取った時点`, base: '' };
   if(['dji', 'spx', 'ixic', 'sox', 'rut', 'vix', 'us10y'].includes(r.key) && r.date) return { at: `${usNyCloseJst(r.date)} 米国の引け`, base: r.date === d.targetDate ? usNyCloseJst(d.prevDate) : '前の取引日の引け' };
   const about = usDailyAbout(r);

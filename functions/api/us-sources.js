@@ -57,6 +57,8 @@ function jstLabel(sec) {
   const d = new Date((sec + 9 * 3600) * 1000);
   return `${d.getUTCMonth() + 1}/${d.getUTCDate()} ${d.getUTCHours()}:${String(d.getUTCMinutes()).padStart(2, "0")}`;
 }
+// 年つき（2026/12/15 6:10）。スライドのカードに出す（2026-12-14）
+function jstFull(sec) { return `${new Date((sec + 9 * 3600) * 1000).getUTCFullYear()}/${jstLabel(sec)}`; }
 
 // ---------- Yahoo の日足 ----------
 async function yahooDaily(symbol, range = "6mo") {
@@ -131,11 +133,17 @@ async function yahooIntraday(symbol, fromSec, toSec) {
   const q = r.indicators.quote[0];
   return r.timestamp.map((t, i) => ({ t, close: num(q.close[i]) })).filter((b) => b.close !== null);
 }
-// その時刻の値＝その時刻までに終わった最後の5分足の終値。2時間より前の足しか無ければ使わない
+// その時刻の値（2026-12-14 すみぽん「6時なら6時に合わせる」「前より後ろの方が良い」）：
+// ① その時刻ちょうどに終わる5分足 → ② 無ければ、その時刻より後で一番近く終わる足（1時間以内）→ ③ それも無ければ、前で一番近く終わる足（1時間以内）。
+// どれも無ければ null（その日はカードを出さない）。返りは { close, end（足の終わりの秒）}
+const NEAR_SEC = 3600;
 function valueAt(bars, sec) {
-  let b = null;
-  for (const x of bars) if (x.t + 300 <= sec) b = x;
-  return b && sec - (b.t + 300) <= 7200 ? b : null;
+  const ends = bars.map((b) => ({ close: b.close, end: b.t + 300 }));
+  const exact = ends.find((b) => b.end === sec);
+  if (exact) return exact;
+  const after = ends.filter((b) => b.end > sec && b.end - sec <= NEAR_SEC).sort((a, b) => a.end - b.end)[0];
+  if (after) return after;
+  return ends.filter((b) => b.end < sec && sec - b.end <= NEAR_SEC).sort((a, b) => b.end - a.end)[0] || null;
 }
 
 // 日足から対象日の値と前日比
@@ -215,25 +223,33 @@ async function partMarkets(wanted, months, latestKeys = [], env = null) {
     return row;
   });
 
-  // ドル円・金・ビットコイン・原油：5分足で米国の取引終了の時点（または最新）の値にそろえる。取れなければ日足のまま（asOf なし）
+  // ドル円・金・ビットコイン・原油：5分足で米国の取引終了の時点（または最新）の値にそろえる（2026-12-14 すみぽん）。
+  // 引けちょうどの足が無ければ後ろ→前の1時間以内で一番近い足（その時刻を time・shifted で返し、スライドのカードに年月日時刻を出す）。
+  // それも無ければ日足では代わりにせず（日足の区切りが引けと違うため）、その行は error にする（カードを出さない。取得は止めない）
   const early = await earlyDays(env, [td.target, td.prev]);
   const closeT = nyCloseSec(td.target, early), prevT = td.prev ? nyCloseSec(td.prev, early) : null;
   const nowSec = Date.now() / 1000;
-  if (prevT) {
-    const intra = await Promise.all(INTRA_KEYS.map((k) => yahooIntraday(MARKETS.find((m) => m.key === k).symbol, prevT - 3 * 3600, Math.min(nowSec, closeT + 2 * 86400) + 600).catch((e) => ({ error: errMsg(e) }))));
-    INTRA_KEYS.forEach((k, i) => {
-      const row = markets.find((r) => r.key === k), bars = intra[i];
-      const latest = LATEST_OK.includes(k) && latestKeys.includes(k);
-      const cur = bars.error ? null : latest ? bars[bars.length - 1] : valueAt(bars, closeT);
-      const base = bars.error ? null : valueAt(bars, prevT);
-      if (!cur || !base) { errors.push(`${row.name}：5分足が取れず日足の値です（${bars.error || "その時刻の値がありません"}）`); return; }
-      const at = latest ? Math.min(nowSec, cur.t + 300) : closeT;
-      for (const x of ["error", "note", "time"]) delete row[x];
-      Object.assign(row, { source: "Yahoo", date: td.target, value: round(cur.close, 4), change: round(cur.close - base.close, 4), pct: round((cur.close / base.close - 1) * 100, 2),
-        asOf: latest ? "latest" : "close", time: jstLabel(at), prevTime: jstLabel(prevT) });
-    });
-    for (const k of INTRA_KEYS) { const row = markets.find((r) => r.key === k); if (row.asOf) for (let j = errors.length - 1; j >= 0; j--) if (errors[j].startsWith(row.name + "：") && !/5分足/.test(errors[j])) errors.splice(j, 1); }
-  }
+  const intra = prevT ? await Promise.all(INTRA_KEYS.map((k) => yahooIntraday(MARKETS.find((m) => m.key === k).symbol, prevT - 3 * 3600, Math.min(nowSec, closeT + 2 * 86400) + 600).catch((e) => ({ error: errMsg(e) })))) : INTRA_KEYS.map(() => ({ error: "前の取引日が分かりません" }));
+  INTRA_KEYS.forEach((k, i) => {
+    const row = markets.find((r) => r.key === k), bars = intra[i];
+    const latest = LATEST_OK.includes(k) && latestKeys.includes(k);
+    const last = bars.error || !bars.length ? null : bars[bars.length - 1];
+    const cur = bars.error ? null : latest ? (last && { close: last.close, end: Math.min(nowSec, last.t + 300) }) : valueAt(bars, closeT);
+    const base = bars.error ? null : valueAt(bars, prevT);
+    for (let j = errors.length - 1; j >= 0; j--) if (errors[j].startsWith(row.name + "：")) errors.splice(j, 1);
+    for (const x of ["error", "note", "time", "value", "change", "pct", "date", "source", "asOf"]) delete row[x];
+    if (!cur || !base) {
+      const why = bars.error || (!cur ? `${jstLabel(closeT)} の前後1時間に5分足がありません` : `前の取引日 ${jstLabel(prevT)} の前後1時間に5分足がありません`);
+      row.error = `${why}（この日は出しません）`;
+      errors.push(`${row.name}：${row.error}`);
+      return;
+    }
+    Object.assign(row, { source: "Yahoo", date: td.target, value: round(cur.close, 4), change: round(cur.close - base.close, 4), pct: round((cur.close / base.close - 1) * 100, 2),
+      asOf: latest ? "latest" : "close", time: jstLabel(cur.end), timeFull: jstFull(cur.end), prevTime: jstLabel(base.end), prevTimeFull: jstFull(base.end), closeTime: jstLabel(closeT), prevCloseTime: jstLabel(prevT) });
+    // 引けちょうどでない足を使ったとき（最新を選んだときは比べる側だけ見る）
+    if (!latest && cur.end !== closeT) row.shifted = true;
+    if (base.end !== prevT) row.prevShifted = true;
+  });
 
   // 日経先物：大阪の夜間を主に、取れなければ CME
   let futures = null;

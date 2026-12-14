@@ -33,6 +33,7 @@ export const BUTTONS = {
   FCCK: "🔍 FCCK",
   REC_FCCK: "📝 記録（FCCKの結果）",
   FIX: "🔧 修正",
+  CANCEL_FC: "↩ FC を取り消す",          // 終わった FC のあとに始めた CK・FCCK・修正を取り消し、終わった時点に戻す（2026-12-14 すみぽん）
   FINISH: "② ChatGPT完了（次へ）",
   NEWS_IMG: "📋 ニュース画像",
   READINGS_SAVE: "🔤 読み替えの登録",          // 表に足すだけ（台本は変えない。2026-12-07 すみぽん）
@@ -109,15 +110,23 @@ function flowOf(ls) {
   for (const g of Object.keys(GROUPS)) counts[g] = Object.assign(emptyCounts(), counts[g] || {});
   return { awaiting: f.awaiting || null, group: f.group || null, log: Array.isArray(f.log) ? f.log : [], counts, finished: f.finished || null };
 }
-const inGroup = (flow, g) => flow.log.filter((x) => (x.group || "fc") === g);
+// その組の記録。「↩ FC を取り消す」より前の、取り消した分（keep より後ろ）は入れない（記録そのものは消さずに残す。2026-12-14）
+const inGroup = (flow, g) => {
+  let eff = [];
+  for (const x of flow.log) {
+    if ((x.group || "fc") !== g) continue;
+    if (x.button === B.CANCEL_FC) eff = eff.slice(0, x.keep); else eff.push(x);
+  }
+  return eff;
+};
 const lastOf = (flow, g, buttons) => [...inGroup(flow, g)].reverse().find((x) => buttons.includes(x.button));
 // その組の FC が終わっているか。次のどちらか（最後の記録で見る）
 // ・指摘ゼロの FCCK の記録
 // ・「🔧 修正」の結果の貼付（2026-12-05 すみぽん：修正のあと FC をもう1回するかは、FC を繰り返す側＝dot が決める）
-function groupDone(flow, g) {
-  const log = inGroup(flow, g);
+function groupDone(flow, g) { return doneOf(inGroup(flow, g), g); }
+function doneOf(log, g) {
   const i = log.map((x) => x.button).lastIndexOf(PASTE_OF[g]);
-  const last = lastOf(flow, g, [B.REC_CK, B.REC_FCCK, PASTE_OF[g]]);
+  const last = [...log].reverse().find((x) => [B.REC_CK, B.REC_FCCK, PASTE_OF[g]].includes(x.button));
   if (!last) return false;
   if (last.button === B.REC_FCCK) return last.noIssues === true;
   // 貼付の直前に出したプロンプトが「🔧 修正」なら、修正の貼付（作成・分析の貼付は FC 前なので終わりではない）
@@ -422,6 +431,26 @@ export async function press(ctx, req) {
       out = { prompt: core.AP_FIX_PROMPT, next: PASTE_OF[group], round: cnt.ck };
       wait(PASTE_OF[group], group); step = "2";
       log({ kind: "prompt", round: cnt.ck });
+      break;
+    }
+    case B.CANCEL_FC: {
+      // 終わった FC（指摘ゼロの FCCK か、修正の貼付）のあとに始めた CK・FCCK・修正を取り消して、終わった時点に戻す（2026-12-14 すみぽん）。
+      // そのあとに貼付が無いとき（＝素材が変わっていないとき）だけ。取り消した記録は消さずに残し、回数もそのまま
+      if (flow.awaiting && (flow.group || "fc") !== group) throw new Stop(409, `いまは「${flow.awaiting}」（${GROUPS[flow.group || "fc"]}）の書き戻し待ちです。取り消すのは ${GROUPS[group]} でよいですか（group を確かめてください）`, { awaiting: flow.awaiting, group: flow.group });
+      const eff = inGroup(flow, group);
+      if (!flow.awaiting && doneOf(eff, group)) throw new Stop(409, `${GROUPS[group]} の FC は終わっています（取り消すものがありません）`, { done: true });
+      let keep = -1;
+      // 戻る先＝FC が終わった記録（指摘ゼロの FCCK の記録か、修正の貼付）そのものの直後
+      for (let k = eff.length; k > 0; k--) if ([B.REC_FCCK, PASTE_OF[group]].includes(eff[k - 1].button) && doneOf(eff.slice(0, k), group)) { keep = k; break; }
+      if (keep < 0) throw new Stop(409, `${GROUPS[group]} で、前に FC が終わった記録がありません（取り消して戻る先がありません）`);
+      const after = eff.slice(keep);
+      if (after.some((x) => x.button === PASTE_OF[group])) throw new Stop(409, `${GROUPS[group]} の FC が終わったあとに「${PASTE_OF[group]}」で素材を書き換えているので、取り消せません`);
+      const back = eff[keep - 1];
+      const dropped = after.filter((x) => [B.CK, B.REC_CK, B.FCCK, B.REC_FCCK, B.FIX].includes(x.button));
+      flow.awaiting = null; flow.group = null; step = "2";
+      log({ kind: "cancel", keep, dropped: dropped.length, back: back.at });
+      const next = group === "fc" ? `${B.MAKE}（script）` : group === "script" ? `${B.MAKE}（rest）` : B.FINISH;
+      out = { back: { at: back.at, button: back.button, noIssues: back.noIssues }, dropped: dropped.map((x) => ({ at: x.at, button: x.button })), done: true, next };
       break;
     }
     case B.FINISH: {

@@ -234,7 +234,7 @@ function usDataText(opt = {}){
       const chg = r.key === 'us10y' ? `${usSign(r.changeBp, 1)}bp（${usPct(r.pct)}）` : `${usSign(r.change)}（${usPct(r.pct)}）`;
       // 台本用（withAi）には、数字を読んでよいか（確定／取引中）の印を付ける
       const mark = opt.withAi ? (usFixed(r.key) ? '【確定】' : '【取引中】') : '';
-      L.push(`${r.name}：${usFmt(r.value, r.key === 'us10y' ? 3 : 2)}${r.key === 'us10y' ? '%' : ''} ${chg}${r.source === '日経' ? `（${r.time}時点）` : ''}${!opt.withAi && r.asOf === 'latest' ? `（日本時間 ${r.time} 時点の最新の値。前日比は前の取引日の米国の取引終了時点と比べた値）` : ''}${!opt.withAi && r.asOf === 'close' && r.prevTime ? '（米国の取引終了時点の値。前日比は前の取引日の同じ時刻と比べた値）' : ''}${mark}`);
+      L.push(`${r.name}：${usFmt(r.value, r.key === 'us10y' ? 3 : 2)}${r.key === 'us10y' ? '%' : ''} ${chg}${r.source === '日経' ? `（${r.time}時点）` : ''}${!opt.withAi && r.asOf === 'latest' ? `（日本時間 ${r.time} 時点の最新の値。前日比は前の取引日の米国の取引終了時点と比べた値）` : ''}${!opt.withAi && r.asOf === 'close' && r.prevTime ? (r.shifted || r.prevShifted ? `（日本時間 ${r.time} 時点の値。前日比は日本時間 ${r.prevTime} の値と比べた値。米国の取引終了ちょうどの値が無かったため）` : '（米国の取引終了時点の値。前日比は前の取引日の同じ時刻と比べた値）') : ''}${mark}`);
     }
     const f = m.nikkeiFutures;
     if(f) L.push(`日経平均先物（${f.source}）：${usFmt(f.value, 0)}円${opt.withAi ? '' : `（${f.time}時点）`}。${usFut(f).label} ${usFmt(usFut(f).base, 0)}円より ${usSign(usFut(f).chg, 0)}円（${usPct(usFut(f).pct)}）${opt.withAi ? (usFixed('futures') ? '【確定】' : '【取引中】') : ''}`);
@@ -481,7 +481,8 @@ function usScriptSections(){
 function usVideoData(){
   const d = US.data; if(!d) return null;
   const m = (d.markets && d.markets.markets) || [];
-  const pick = (keys) => keys.map(k => m.find(r => r.key === k)).filter(Boolean).map(r => ({ key: r.key, name: r.name, value: r.value, change: r.change, pct: r.pct, changeBp: r.changeBp, unit: r.unit, source: r.source, history: r.history }));
+  // 値が取れなかった行（error）は場面に出さない（2026-12-14 すみぽん「枠を消す」。カードの並びは部品が数に合わせる）
+  const pick = (keys) => keys.map(k => m.find(r => r.key === k)).filter(r => r && !r.error && r.value != null).map(r => ({ key: r.key, name: r.name, value: r.value, change: r.change, pct: r.pct, changeBp: r.changeBp, unit: r.unit, source: r.source, history: r.history, when: usCardWhen(r) }));
   const sec = usScriptSections();
   const p = US.parsed || { marketNews: [], stockNews: [] };
   // 決算一覧・個別株・ニュースは、台本で話す順に並べる（話さないものは後ろ。決算はそのあとでページに分ける）
@@ -564,7 +565,7 @@ function usTseData(){
   const v = usVideoData(); if(!v) return null;
   const s = v.scenes;
   const chart = (r) => ({ name: r.name, close: r.value, change: r.change || 0, pct: r.pct || 0, points: (r.history || []).map(p => ({ date: p.date, close: p.close })) });
-  const q = (r, o = {}) => r ? Object.assign({ name: r.name, value: r.value, change: r.change, pct: r.pct, decimals: 2 }, o) : null;
+  const q = (r, o = {}) => r ? Object.assign({ name: r.name, value: r.value, change: r.change, pct: r.pct, decimals: 2 }, r.when ? { note: r.when } : {}, o) : null;
   const by = (arr, key) => arr.find(r => r.key === key);
   const f = s.japan.futures;
   const futures = [];
@@ -600,6 +601,14 @@ function usTseData(){
   };
 }
 
+// 米国の引けちょうどの5分足が無く、前後の足を使った指標だけ、カードの左下に年月日時刻を出す（2026-12-14 すみぽん）
+function usCardWhen(r){
+  if(!r || r.asOf !== 'close') return '';
+  if(r.shifted) return `${r.timeFull || r.time} 時点${r.prevShifted ? `（前日比は ${r.prevTime} と比べた値）` : ''}`;
+  if(r.prevShifted) return `前日比は ${r.prevTimeFull || r.prevTime} と比べた値`;
+  return '';
+}
+
 // 「為替・国債・コモディティ」の画面の下の注記（2026-12-12）：米国の取引終了の時点にそろえた値と、最新の値・日足の予備の時刻
 function usAssetsNote(){
   const ms = ((US.data && US.data.markets && US.data.markets.markets) || []).filter(r => ['usdjpy', 'us10y', 'gold', 'btc', 'wti'].includes(r.key) && !r.error);
@@ -607,7 +616,8 @@ function usAssetsNote(){
   const hm = (t) => String(t || '').split(' ').pop();
   const close = ms.filter(r => r.asOf === 'close'), latest = ms.filter(r => r.asOf === 'latest'), other = ms.filter(r => !r.asOf);
   if(!close.length && !latest.length) return `日本時間 ${usFetchedJst()} 時点`;   // 前の取り方の取得データ（そろえる前）
-  const closeAt = (close.find(r => r.time) || {}).time;
+  // 引けの時刻（closeTime）。前後の足を使った指標の時刻はカードに出すので、ここは引けの時刻だけ（2026-12-14）
+  const closeAt = (close.find(r => r.closeTime) || close.find(r => r.time && !r.shifted) || {}).closeTime || (close.find(r => r.time && !r.shifted) || {}).time;
   const parts = [];
   if(latest.length) parts.push(`${latest.map(r => r.name).join('・')}は日本時間 ${hm(latest[0].time)} 時点`);
   if(other.length) parts.push(`${other.map(r => r.name).join('・')}は日本時間 ${usFetchedJst()} 時点`);
@@ -694,7 +704,7 @@ function usApplyScreen(cur, sc){
   return cur;
 }
 
-const api = { usAssetsNote, usNyCloseMin, usNyCloseHm, US_DEFAULT_SET, US_TAG_OTHERS, US_TAG_ASSETS, US_SCRIPT_TAGS, US_TAG_ALIAS, US_TAG_RE, US_SCENE_LABEL, US_EARN_PER_PAGE, usFut, usN, usFmt, usPct, usSign, usCls, usRev, usCap, usDateJa, US_W_ICON, usW, US_TIMING, usHourJa, usJa, usWeather, usSaneActual, usEarnRows, usPickedEarn, usEarnMove, usEarnRank, usNewsCandidates, usMaxEarn, usDow, usAddDays, usLocal, usOsakaDay, usNyDay, usFixed, usFetchedJst, usDataText, US_COLLECT_PROMPT, usParseReport, usStockItems, usReportText, usResources, usScriptPrompt, US_SNS_PROMPT, usStripBlank, usFixedTags, usScriptBody, usScriptChars, usScriptSections, usVideoData, US_NAR_MAP, US_READINGS, usReading, usNarration, usOrderByMention, usTseData, US_SCREEN_PROMPT, usSummaryFallback, usCollectPrompt, usFactCheckPrompt, usSnsFromAnswer, usScreenResources, usParseScreenText, usVidNext, usApplyScreen };
+const api = { usAssetsNote, usCardWhen, usNyCloseMin, usNyCloseHm, US_DEFAULT_SET, US_TAG_OTHERS, US_TAG_ASSETS, US_SCRIPT_TAGS, US_TAG_ALIAS, US_TAG_RE, US_SCENE_LABEL, US_EARN_PER_PAGE, usFut, usN, usFmt, usPct, usSign, usCls, usRev, usCap, usDateJa, US_W_ICON, usW, US_TIMING, usHourJa, usJa, usWeather, usSaneActual, usEarnRows, usPickedEarn, usEarnMove, usEarnRank, usNewsCandidates, usMaxEarn, usDow, usAddDays, usLocal, usOsakaDay, usNyDay, usFixed, usFetchedJst, usDataText, US_COLLECT_PROMPT, usParseReport, usStockItems, usReportText, usResources, usScriptPrompt, US_SNS_PROMPT, usStripBlank, usFixedTags, usScriptBody, usScriptChars, usScriptSections, usVideoData, US_NAR_MAP, US_READINGS, usReading, usNarration, usOrderByMention, usTseData, US_SCREEN_PROMPT, usSummaryFallback, usCollectPrompt, usFactCheckPrompt, usSnsFromAnswer, usScreenResources, usParseScreenText, usVidNext, usApplyScreen };
 const out = {};
 for(const [k, v] of Object.entries(api)) out[k] = typeof v === 'function' ? function(){ US = E.state(); US_NAMES = E.names() || {}; return v.apply(this, arguments); } : v;
 return out;
