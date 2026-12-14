@@ -2036,6 +2036,18 @@ function vThumbSplitSource(text, n){
 }
 
 // o：ほかの画面（米国版）から使うとき（{ n:段の数, texts:[段ごとの文], label:見出し, date:日付 }）。無ければ東証版の欄から
+// 書き出しの前の確かめ（2026-12-14 すみぽん）：縦サムネの文言が初期値のまま（サムネ文言から自動で入れたまま・欄が空）か、
+// 2段構成で2段目に改行が無いとき、確認を出す。true＝このまま書き出す
+function vThumbConfirm(){
+  const n=vThumbBandCount();
+  const vals=[1,2,3].slice(0,n).map(i=>((document.getElementById('vThumbL'+i)||{}).value||'').trim());
+  const auto=vThumbSplitSource(((document.getElementById('thumbInput')||{}).value||'').trim(), n).map(t=>String(t||'').trim());
+  const warn=[];
+  if(!vals.some(Boolean) || vals.every((v,i)=>v===auto[i])) warn.push('縦サムネの文言が初期値のままです（サムネ文言から自動で入れたまま）。');
+  const t2=vals.some(Boolean) ? vals[1] : (auto[1]||'');
+  if(n===2 && t2 && !t2.includes('\n')) warn.push('縦サムネの2段目に改行がありません。');
+  return !warn.length || confirm(warn.join('\n')+'\n\nこのまま書き出しますか？（③動画 の縦サムネの欄で直せます）');
+}
 function slideVThumb(key, o){
   const sz = VTHUMB_SIZES[key] || VTHUMB_SIZES['916'];
   const W = sz.w, H = sz.h;
@@ -2133,6 +2145,7 @@ function renderVThumbPreview(){
 async function downloadVThumb(btn, ratioId, statusId){
   const st=document.getElementById(statusId||'vThumbStatus') || document.getElementById('status');
   if(!vThumbTexts().some(t=>t&&t.trim())){ if(st) st.textContent='サムネ文言が空です'; return; }
+  if(!vThumbConfirm()) return;
   const key=((document.getElementById(ratioId||'vThumbRatio')||{}).value)||'916';
   const sz=VTHUMB_SIZES[key];
   const container=document.getElementById('renderTarget');
@@ -4669,6 +4682,13 @@ function vidEnsureThumbs(){
 });
 // MP4 の書き出しボタンを押したとき、サムネが古ければ先に作り直してから書き出す
 let vidExportPass=false;
+// 縦動画（縦サムネの画像も一緒に保存する）は、書き出す前に縦サムネの文言を確かめる（vThumbConfirm）。下の作り直しより先に聞く
+document.addEventListener('click', e=>{
+  if(vidExportPass) return;
+  const btn=e.target && e.target.closest && e.target.closest('#vidExportSlotV button');
+  if(!btn || btn.disabled || !/縦動画/.test(btn.textContent||'') || !vThumbTexts().some(t=>t&&t.trim())) return;   // 書き出しのボタンだけ（中止などは聞かない）
+  if(!vThumbConfirm()){ e.preventDefault(); e.stopImmediatePropagation(); }
+}, true);
 document.addEventListener('click', e=>{
   if(vidExportPass || !vidHandle) return;
   const btn=e.target && e.target.closest && e.target.closest('#vidExportSlot button, #vidExportSlotV button');
@@ -5347,6 +5367,7 @@ function snsImgScriptCaption(d, saved, fallback){
 async function snsImgMake(btn){
   const saved=vidLoadSaved();
   if(!saved || !saved.data || !/^\d{4}-\d{2}-\d{2}$/.test(saved.data.date||'')){ snsImgStatus('先に ③動画 で動画のデータを作ってください','error'); return; }
+  if(vThumbTexts().some(t=>t&&t.trim()) && !vThumbConfirm()) return;
   btn.disabled=true;
   try{
     snsImgStatus('動画の部品を読み込んでいます…');
