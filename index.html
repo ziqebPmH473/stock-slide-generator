@@ -5270,6 +5270,20 @@ function snsImgUnread(text){
   for(const r of list) t=t.replace(new RegExp('[ 　]?'+esc(r.to)+'[ 　]?','g'), r.from);
   return t;
 }
+// 英字の略称の社名（KDDI・TDK・IHI など）を1文字ずつカタカナで書いたもの（ケイディーディーアイ）を戻す。
+// 読み替えの表に無くても戻せるように、銘柄の正式名称（銘柄一覧と、その日のランキング）にある大文字2〜5文字の語から作る
+const SNS_IMG_LETTER = { A:'エー|エイ', B:'ビー', C:'シー', D:'ディー|デー', E:'イー', F:'エフ', G:'ジー', H:'エイチ|エッチ', I:'アイ', J:'ジェー|ジェイ', K:'ケー|ケイ', L:'エル', M:'エム', N:'エヌ', O:'オー', P:'ピー', Q:'キュー', R:'アール', S:'エス', T:'ティー|テー', U:'ユー', V:'ブイ|ヴィー', W:'ダブリュー', X:'エックス', Y:'ワイ', Z:'ゼット|ズィー' };
+const snsImgHalf = t => String(t||'').replace(/[Ａ-Ｚａ-ｚ０-９＆％]/g, c=>String.fromCharCode(c.charCodeAt(0)-0xFEE0)).replace(/　/g, ' ');
+function snsImgUnletter(text, d){
+  const names=Object.values(window.MEIGARA_DICT||{}).concat(...['rise','fall','trading'].map(k=>((d&&d[k])||[]).map(x=>x.name)), ...['plus','minus'].map(k=>((d&&d.contrib&&d.contrib[k])||[]).map(x=>x.name)));
+  const words=new Set(); for(const nm of names) for(const w of snsImgHalf(nm).match(/(?<![A-Za-z])[A-Z]{2,5}(?![A-Za-z])/g)||[]) words.add(w);
+  let t=String(text||'');
+  for(const w of [...words].sort((a,b)=>b.length-a.length)){
+    const re=new RegExp('(?<![ァ-ヶー])'+[...w].map(c=>'(?:'+SNS_IMG_LETTER[c]+')').join('')+'(?![ァ-ヶー])','g');
+    t=t.replace(re, w);
+  }
+  return t;
+}
 // 書き言葉にそろえる表（読み上げ用の言い方 → 投稿文の書き方）。上から順に当てる。once＝最初の1か所だけ
 const SNS_IMG_WRITTEN = [
   { from:'アメリカの', to:'米' }, { from:'アメリカ', to:'米国' },
@@ -5280,7 +5294,7 @@ const SNS_IMG_WRITTEN = [
 function snsImgPolish(text){
   let t=String(text||'');
   // 全角の英数字・＆・％と全角の空白は半角に（ＦＯＯＤ　＆　ＬＩＦＥ → FOOD & LIFE。2026-12-14 すみぽん「英数字・スペースは半角に」）
-  t=t.replace(/[Ａ-Ｚａ-ｚ０-９＆％]/g, c=>String.fromCharCode(c.charCodeAt(0)-0xFEE0)).replace(/　/g, ' ');
+  t=snsImgHalf(t);
   // 円と銭（5万7564円61銭 → 57,564.61円、2249円43銭 → 2,249.43円）、万と円（5万7564円 → 57,564円）
   const n=v=>Number(v).toLocaleString('ja-JP');
   t=t.replace(/(\d+)万(\d{1,4})円(\d{1,2})銭/g, (_,a,b,c)=>`${n(+a*10000+ +b)}.${c.padStart(2,'0')}円`)
@@ -5327,7 +5341,8 @@ function snsImgScriptCaption(d, saved, fallback){
   if(tags && tags.trim().startsWith('#')) L.push('', tags);
   // 書き言葉への直し（CPI の注記は全体で1回だけ）は、つないだあとの全文に当てる。ハッシュタグの行は直さない
   const body=L.join('\n'), tagLine=tags && tags.trim().startsWith('#') ? '\n\n'+tags : '';
-  return ssgShortHoldings(snsImgPolish(tagLine ? body.slice(0, -tagLine.length) : body)+tagLine, window.MEIGARA_DICT);
+  // ハッシュタグも英数字は半角に（#ＫＤＤＩ → #KDDI）
+  return ssgShortHoldings(snsImgUnletter(snsImgPolish(tagLine ? body.slice(0, -tagLine.length) : body), d)+snsImgHalf(tagLine), window.MEIGARA_DICT);
 }
 async function snsImgMake(btn){
   const saved=vidLoadSaved();
