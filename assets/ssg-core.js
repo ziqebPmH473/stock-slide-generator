@@ -533,13 +533,15 @@ function ssgAppendFixedHashtags(text, raw){
   return (text.replace(/\s+$/,'')+' '+add.join(' ')).trim();
 }
 // サムネ案・X投稿文の回答 → { thumb, x, q }（欄に入れる文。画面の autoApplySnsText と同じ）
+// 投稿文の全角の英数字・＆・％と全角の空白を半角に（ＫＤＤＩ → KDDI、ＦＯＯＤ　＆　ＬＩＦＥ → FOOD & LIFE。2026-12-14 すみぽん）
+function ssgHalfWidth(t){ return String(t||'').replace(/[Ａ-Ｚａ-ｚ０-９＆％]/g, c=>String.fromCharCode(c.charCodeAt(0)-0xFEE0)).replace(/　/g, ' '); }
 function ssgSnsFromAnswer(text, blocks, dict, fixedTags){
   let parts=text.split(/\n?===+\n?/);
   if(parts.length<2 && blocks && blocks.length>=2) parts=blocks.slice(0,3);
   const thumb=(parts[0]||'').replace(/^🎨\s*サムネ案\s*/,'').trim();
   const x=(parts[1]||'').replace(/^🕊️?\s*X投稿文\s*/,'').trim();
   const q=snsCloseQuestion(parts[2]);
-  return { thumb:autoStripBlankLines(thumb || text), x:ssgAppendFixedHashtags(ssgShortHoldings(snsJoinQuestion(autoStripBlankLines(x), q), dict), fixedTags), q };
+  return { thumb:autoStripBlankLines(thumb || text), x:ssgHalfWidth(ssgAppendFixedHashtags(ssgShortHoldings(snsJoinQuestion(autoStripBlankLines(x), q), dict), fixedTags)), q };
 }
 // 📋 ニュース画像（photoNews の {{textbox}} に ② のレポートを差し込む）
 function ssgNewsImagePrompt(news){ return apReplaceVariables(AP_COPY_TEXTS.photoNews, { textbox: news||'' }); }
@@ -721,7 +723,7 @@ const api = { AP_HOLIDAYS, AP_COMMON, AP_COPY_TEXTS, AP_CODEBLOCK_NOTE, AP_CODEB
   autoStripBlankLines, autoNoNumComma, autoSplitAtMiddleNewline, parseInput, vidNum, vidOku, vidSplitDash, vidCells, vidSliceHist, vidOrderNews,
   VID_SCREEN_PROMPT, VID_HIST_MONTHS, ssgHeadlineFallback, ssgScreenModelChain,
   ssgContribToText, ssgBuildResources, ssgScriptPrompt, ssgSlidePrompt, ssgSnsPrompt, ssgManualRestPrompt, ssgManualBase, ssgManualCkPrompt,
-  ssgManualRestReport, ssgScriptFromAnswer, ssgScriptJoin, ssgShortHoldings, ssgAppendFixedHashtags, ssgSnsFromAnswer, ssgNewsImagePrompt,
+  ssgManualRestReport, ssgScriptFromAnswer, ssgScriptJoin, ssgShortHoldings, ssgAppendFixedHashtags, ssgHalfWidth, ssgSnsFromAnswer, ssgNewsImagePrompt,
   ssgModelChain, ssgVidDataFromSlide, ssgVidNarration, ssgStripHd, ssgVidBuild, ssgParseScreenText, ssgParseReadings, ssgMergeReadings, ssgApplyReadings, ssgReadingsApplyAll };
 if (typeof module === 'object' && module && module.exports) module.exports = api;
 else Object.assign(root, api);

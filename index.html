@@ -5273,7 +5273,7 @@ function snsImgUnread(text){
 // 英字の略称の社名（KDDI・TDK・IHI など）を1文字ずつカタカナで書いたもの（ケイディーディーアイ）を戻す。
 // 読み替えの表に無くても戻せるように、銘柄の正式名称（銘柄一覧と、その日のランキング）にある大文字2〜5文字の語から作る
 const SNS_IMG_LETTER = { A:'エー|エイ', B:'ビー', C:'シー', D:'ディー|デー', E:'イー', F:'エフ', G:'ジー', H:'エイチ|エッチ', I:'アイ', J:'ジェー|ジェイ', K:'ケー|ケイ', L:'エル', M:'エム', N:'エヌ', O:'オー', P:'ピー', Q:'キュー', R:'アール', S:'エス', T:'ティー|テー', U:'ユー', V:'ブイ|ヴィー', W:'ダブリュー', X:'エックス', Y:'ワイ', Z:'ゼット|ズィー' };
-const snsImgHalf = t => String(t||'').replace(/[Ａ-Ｚａ-ｚ０-９＆％]/g, c=>String.fromCharCode(c.charCodeAt(0)-0xFEE0)).replace(/　/g, ' ');
+const snsImgHalf = ssgHalfWidth;   // assets/ssg-core.js（X投稿文と同じ）
 function snsImgUnletter(text, d){
   const names=Object.values(window.MEIGARA_DICT||{}).concat(...['rise','fall','trading'].map(k=>((d&&d[k])||[]).map(x=>x.name)), ...['plus','minus'].map(k=>((d&&d.contrib&&d.contrib[k])||[]).map(x=>x.name)));
   const words=new Set(); for(const nm of names) for(const w of snsImgHalf(nm).match(/(?<![A-Za-z])[A-Z]{2,5}(?![A-Za-z])/g)||[]) words.add(w);
