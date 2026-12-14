@@ -133,6 +133,92 @@ async function load(){
   $('logDate').innerHTML = (d.dates.length ? d.dates : [d.today]).map(x=>`<option>${x}</option>`).join('');
   $('logCat').innerHTML = '<option value="">全機能</option>' + Object.entries(d.categories).map(([k,v])=>`<option value="${k}">${esc(v)}</option>`).join('');
   loadLogs();
+  loadBot();
+}
+
+// dot の作業の経緯（2026-12-14 すみぽん「最後になにをしたか・FC の件数・経緯」）。/api/admin?bot=1
+let BOTINFO = null;
+async function loadBot(){
+  const q = new URLSearchParams({ bot:'1' });
+  const jp = $('botJp'), us = $('botUs');
+  if(jp && jp.value) q.set('jp', jp.value);
+  if(us && us.value) q.set('us', us.value);
+  const r = await fetch('/api/admin?' + q, { cache:'no-store' }).catch(()=>null);
+  const d = r ? await r.json().catch(()=>({ ok:false, error:'HTTP '+r.status })) : { ok:false, error:'つながりませんでした' };
+  BOTINFO = d;
+  const box = $('botInfo'); if(box) box.innerHTML = botHtml();
+}
+const jstTime = iso => { if(!iso) return ''; const t = new Date(new Date(iso).getTime() + 9*3600e3).toISOString(); return t.slice(5,10).replace('-','/') + ' ' + t.slice(11,19); };
+// 経緯の1行の「結果」
+function stepNote(x){
+  const a = [];
+  if(x.round) a.push(`${x.round}回目`);
+  if(x.noIssues === true) a.push('<span class="ok">指摘なし</span>');
+  if(x.noIssues === false) a.push('<span style="color:var(--warn)">指摘あり</span>');
+  if(x.kind === 'prompt') a.push('プロンプトを出した');
+  if(x.kind === 'result' && x.noIssues === undefined) a.push('書き戻し');
+  if(x.chars) a.push(`${Number(x.chars).toLocaleString()}字`);
+  if(x.model) a.push(esc(x.model));
+  if(x.added) a.push(`${x.added}件登録`);
+  if(x.changes !== undefined && x.changes !== null) a.push(`${x.changes}か所`);
+  if(x.aiError) a.push(`<span class="ng">${esc(x.aiError)}</span>`);
+  let h = a.join('・');
+  if(x.head) h += `<details><summary class="note" style="cursor:pointer;margin:0">結果の頭を見る</summary><div class="usedby" style="white-space:pre-wrap;max-width:560px">${esc(x.head)}${x.chars>400?' …':''}</div></details>`;
+  return h;
+}
+function stepsHtml(log, groups){
+  if(!log || !log.length) return '<p class="note">（まだ何もしていません）</p>';
+  return '<div class="scroll"><table class="lim"><tr><th>#</th><th>時刻</th><th>ボタン</th><th>組</th><th>中身</th></tr>' +
+    log.map((x,i)=>`<tr><td>${i+1}</td><td style="white-space:nowrap">${jstTime(x.at)}</td><td>${esc(x.button)}</td><td>${esc(x.group ? (groups[x.group]||x.group) : '')}</td><td>${stepNote(x)}</td></tr>`).reverse().join('') +
+    '</table></div>';
+}
+function lastHtml(f, groups){
+  if(!f || !f.last) return '最後：（まだ何もしていません）';
+  const L = f.last;
+  let h = `最後：<b>${jstTime(L.at)}　${esc(L.button)}</b>${L.group ? '（'+esc(groups[L.group]||L.group)+'）' : ''}`;
+  h += f.awaiting ? `<br>いま：<span style="color:var(--warn)">「${esc(f.awaiting)}」${f.awaitingGroup ? '（'+esc(groups[f.awaitingGroup]||f.awaitingGroup)+'）' : ''}の書き戻し待ち</span>` : '<br>いま：書き戻し待ちなし';
+  if(f.finished) h += `<br>完了：${jstTime(f.finished.at)}${f.finished.model ? '（'+esc(f.finished.model)+'）' : ''}`;
+  return h;
+}
+function daySel(id, side){
+  const opts = (side.days||[]).map(d=>`<option ${d===side.date?'selected':''}>${d}</option>`).join('');
+  return opts ? `<select id="${id}" onchange="loadBot()">${opts}</select>` : '（保存なし）';
+}
+function botHtml(){
+  const d = BOTINFO;
+  if(!d) return '<p class="note">dot の経緯を読み込み中…</p>';
+  if(!d.ok) return `<p class="note ng">dot の経緯を読めませんでした：${esc(d.error||'')}</p>`;
+  const G = d.groups || {};
+  const yes = v => v ? '<span class="ok">済</span>' : '<span style="color:var(--muted)">まだ</span>';
+  let h = '<div style="margin-top:10px;border-top:1px solid var(--border);padding-top:8px"><b>🤖 dot の作業の経緯</b>';
+  // 東証版
+  const jp = d.jp || {}, jf = jp.flow;
+  h += `<div style="margin-top:8px"><b>東証版</b> ${daySel('botJp', jp)}${jp.exists ? `　版 ${jp.rev}・保存 ${jstTime(jp.updatedAt)}` : ''}`;
+  if(jf){
+    h += `<div class="note" style="color:var(--text)">${lastHtml(jf, G)}</div>`;
+    h += '<div class="scroll"><table class="lim"><tr><th>組</th><th>CK</th><th>FCCK</th><th>修正</th><th>FC</th></tr>' +
+      Object.keys(G).map(g=>{ const c=(jf.counts||{})[g]||{}; return `<tr><td>${esc(G[g])}</td><td>${c.ck||0}</td><td>${c.fcck||0}</td><td>${c.fix||0}</td><td>${yes((jf.done||{})[g])}</td></tr>`; }).join('') + '</table></div>';
+    h += `<details><summary class="note" style="cursor:pointer">経緯（${(jp.log||[]).length}件・新しい順）</summary>${stepsHtml(jp.log, G)}</details>`;
+  }
+  h += '</div>';
+  // 米国版
+  const us = d.us || {}, uf = us.flow;
+  h += `<div style="margin-top:10px"><b>米国版</b> ${daySel('botUs', us)}${us.exists ? `　版 ${us.rev}・保存 ${jstTime(us.updatedAt)}` : ''}`;
+  if(uf){
+    const c = uf.counts || {};
+    h += `<div class="note" style="color:var(--text)">${lastHtml(uf, G)}</div>`;
+    h += `<div class="scroll"><table class="lim"><tr><th>CK</th><th>FCCK</th><th>修正</th><th>FC</th><th>データ</th><th>レポート</th><th>台本</th><th>サムネ案</th><th>動画</th><th>一言・まとめ</th></tr><tr><td>${c.ck||0}</td><td>${c.fcck||0}</td><td>${c.fix||0}</td><td>${yes(uf.fcDone)}</td>` +
+      ['data','report','script','sns','video','screen'].map(k=>`<td>${yes((uf.has||{})[k])}</td>`).join('') + '</tr></table></div>';
+    h += `<details><summary class="note" style="cursor:pointer">経緯（${(us.log||[]).length}件・新しい順）</summary>${stepsHtml(us.log, G)}</details>`;
+  }
+  h += '</div>';
+  // 入口の呼び出し（失敗・止めたものも）
+  const calls = d.calls || [];
+  h += `<details style="margin-top:8px"><summary class="note" style="cursor:pointer">dot の入口の直近の呼び出し（${d.callsDate ? esc(d.callsDate) + '・' : ''}${calls.length}件・失敗や止めた理由も）</summary>` +
+    (calls.length ? '<div class="scroll"><table class="lim"><tr><th>時刻</th><th>ボタン</th><th>結果</th></tr>' +
+      calls.map(x=>`<tr><td style="white-space:nowrap">${esc(x.time)}</td><td>${esc(x.button||'')}</td><td class="${/成功/.test(x.result)?'':'ng'}">${esc(x.result||'')}${x.note?'<br><span style="color:var(--muted)">'+esc(x.note)+'</span>':''}</td></tr>`).join('') + '</table></div>'
+      : '<p class="note">（記録なし）</p>') + '</details>';
+  return h + `<div class="row" style="margin-top:6px"><button class="btn-sm" onclick="loadBot()">↻ 経緯を読み直す</button></div></div>`;
 }
 
 // dot（ChatGPT）のアカウント（メールではない。functions/_shared/bot.js。2026-12-03）
@@ -163,6 +249,7 @@ function catsText(b){
 }
 
 function acctHtml(key, p, title, isDefault){
+  const extra = key===BOT ? `<div id="botInfo">${botHtml()}</div>` : '';
   const u = isDefault ? null : (S.usage[key] || {});
   const hourOpts = (sel) => '<option value="">制限なし</option>' + Array.from({length:25},(_,h)=>`<option value="${h}" ${sel===h?'selected':''}>${h}時</option>`).join('');
   const info = Object.fromEntries(BUTTONS.map(b=>[b[0], b]));
@@ -192,6 +279,7 @@ function acctHtml(key, p, title, isDefault){
     </div>
     <details ${isDefault?'':'open'}><summary class="note" style="cursor:pointer">ボタンごとの「使う」と1日の上限</summary>
     <div class="scroll"><table class="lim"><tr><th>ボタン</th><th></th><th>1日の上限</th>${isDefault?'':'<th>今日</th>'}</tr>${rows}</table></div></details>
+    ${extra}
   </div>`;
 }
 
