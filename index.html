@@ -5235,8 +5235,6 @@ function snsImgCaption(d, ids){
     ...(d.headline?[d.headline]:[]), '',
     ...(sm.feature?[sm.feature, '']:[]),
     ...(L.length?['📍今日のデータ', ...L, '']:[]),
-    '📌 スワイプして今日の相場をチェック！', '',
-    '※各画像はこの日の大引け時点のデータです。', '',
     tags.concat(['#日経平均','#日本株','#株式投資','#東京株式市場']).join(' '),
   ].join('\n');
   return autoAppendFixedHashtags(snsShortHoldings(body));   // 「ホールディングス」は X 投稿文と同じく省く
@@ -5287,8 +5285,7 @@ function snsImgScriptParts(saved){
 }
 function snsImgScriptCaption(d, saved, fallback){
   const parts=snsImgScriptParts(saved); if(!parts.length) return fallback;
-  const thumb=vThumbTexts().map(t=>vThumbLines(t).map(sg=>sg.map(x=>x.text).join('')).join('')).filter(Boolean).join('／');
-  const L=[`📊【東証マーケット振り返り】${wkMd(d.date)}`]; if(thumb) L.push(`▶ ${thumb}`);
+  const L=[`📊【東証マーケット振り返り】${wkMd(d.date)}`];   // サムネの文言・スワイプの案内・大引けの注記は入れない（2026-12-14 すみぽん）
   let last='';
   for(const p of parts){
     L.push('');
@@ -5296,7 +5293,6 @@ function snsImgScriptCaption(d, saved, fallback){
     last=p.head||last;
     L.push(p.text);
   }
-  L.push('', '📌 スワイプして画像でもチェック！', '※各画像はこの日の大引け時点のデータです。');
   // ハッシュタグは今までの投稿文の最後の行（銘柄＋定型＋⚙設定の固定ハッシュタグ）をそのまま使う
   const tags=String(fallback||'').trim().split('\n').pop();
   if(tags && tags.trim().startsWith('#')) L.push('', tags);
