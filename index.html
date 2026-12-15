@@ -1821,7 +1821,9 @@ function segsToHtml(segs,defaultColor){
   const shadow=`${THUMB.shadowX}px ${THUMB.shadowY}px 0px ${hexToRgba(THUMB.shadowColor,THUMB.shadowAlpha)}`;
   return segs.map(seg=>{
     const c=seg.color||defaultColor;
-    return `<span style="color:${c};text-shadow:${shadow}">${esc(seg.text)}</span>`;
+    // フォントは span にも書く（親から受け継ぐだけだと、画像にするとき html2canvas が標準のフォントで描き、字が細くなる。
+    // 画像投稿・縦サムネ・横動画の冒頭のサムネ。2026-12-15 すみぽん「フォントが違う」）
+    return `<span style="color:${c};text-shadow:${shadow};font-family:'Noto Sans JP',sans-serif;">${esc(seg.text)}</span>`;
   }).join('');
 }
 
