@@ -1323,6 +1323,15 @@ Appier G|4180|818|+96|+13.30%
     <div class="auto-row" style="margin-top:8px;"><strong>X投稿文</strong>
       <button class="btn-mini" data-btn="米国版 📋 X投稿文" onclick="usCopy('usSnsX', this)">📋</button></div>
     <textarea id="usSnsX" oninput="usSnsChanged()" style="min-height:140px;"></textarea>
+    <!-- 画像投稿（2026-12-15 すみぽん。東証版の ④SNS の画像投稿と同じ）：1枚目に縦サムネ（3:4）、そのあとに③動画の各場面（表紙は除く）を描き終わった状態の画像（1080×1440）で。us.js の usImgMake -->
+    <div style="border-top:1px solid var(--border);margin-top:10px;padding-top:10px;">
+      <div class="auto-row">
+        <strong style="font-size:12px;color:var(--text);">画像投稿（動画のスライド）</strong>
+        <button class="btn-sm" onclick="usImgMake(this)" title="1枚目に縦サムネ（3:4）、そのあとに③動画の各場面（表紙は除く）を、描き終わった状態の画像（1080×1440・3:4）にまとめる">🖼 スライド画像を作る</button>
+        <span id="usImgStatus" class="mut"></span>
+      </div>
+      <div id="usImgResult"></div>
+    </div>
   </div>
 </div><!-- /#tabUs -->
 
@@ -1820,8 +1829,33 @@ function parseThumbnailMarkup(text){
   return segs;
 }
 
-function thumbCharWidth(segs){
-  return segs.reduce((a,seg)=>a+[...seg.text].reduce((b,c)=>b+(c.charCodeAt(0)>255?2:1),0),0);
+// 字の幅（全角1文字＝2）。2026-12-15 すみぽん「半角文字を使うと文字サイズの調整がきいていない」：
+// 前は半角を一律に1（全角の半分）と数えていたが、Noto Sans JP の太字の英数字は全角の半分より広い（大文字・％・＆など）ので、はみ出していた。
+// 画面で Noto Sans JP が読み込めていれば、その字で実際に測る（canvas の measureText）。まだなら、字の種類ごとの目安で数える
+const THUMB_HALF_EST = [   // [字, 幅（全角＝2）]。上から順に当てる
+  [/[%％]/, 1.8], [/[&＆@]/, 1.5], [/[MWmw]/, 1.75], [/[A-Z]/, 1.4], [/[0-9]/, 1.15], [/[a-z]/, 1.15],
+  [/[ .,:;'!|il]/, 0.6], [/[-()\[\]\/]/, 0.8], [/./, 1.2],
+];
+let thumbMeasureCtx = null;
+function thumbTextUnits(text, weight){
+  const t = String(text||''); if(!t) return 0;
+  const font = `${weight||900} 100px 'Noto Sans JP'`;
+  try{
+    if(document.fonts && document.fonts.check(font, t)){
+      thumbMeasureCtx = thumbMeasureCtx || document.createElement('canvas').getContext('2d');
+      thumbMeasureCtx.font = font;
+      return thumbMeasureCtx.measureText(t).width/50;
+    }
+    if(document.fonts) document.fonts.load(font, t).catch(()=>{});   // 次に描くときは実際の幅で測れるように、この字の分を読んでおく
+  }catch(e){}
+  return [...t].reduce((b,c)=>{
+    if(c.charCodeAt(0)>255 && !/[\uFF61-\uFF9F]/.test(c)) return b+2;   // 全角（半角カナは半角と同じ扱い）
+    const hit = THUMB_HALF_EST.find(([re])=>re.test(c));
+    return b+(hit ? hit[1] : 1.2);
+  },0);
+}
+function thumbCharWidth(segs, weight){
+  return segs.reduce((a,seg)=>a+thumbTextUnits(seg.text, weight),0);
 }
 
 function thumbFontSize(charWidth,base){
@@ -1883,9 +1917,9 @@ function slideThumb(text){
   const topSegs=parseThumbnailMarkup(topText);
   const midSegs=parseThumbnailMarkup(midText);
   const botSegs=parseThumbnailMarkup(botText);
-  const topFs=thumbFontSize(thumbCharWidth(topSegs),THUMB.fontTopBot);
-  const midFs=thumbFontSize(thumbCharWidth(midSegs),THUMB.fontMid);
-  const botFs=thumbFontSize(thumbCharWidth(botSegs),THUMB.fontTopBot);
+  const topFs=thumbFontSize(thumbCharWidth(topSegs,THUMB.fontWeightTop),THUMB.fontTopBot);
+  const midFs=thumbFontSize(thumbCharWidth(midSegs,THUMB.fontWeightMid),THUMB.fontMid);
+  const botFs=thumbFontSize(thumbCharWidth(botSegs,THUMB.fontWeightBot),THUMB.fontTopBot);
   const topHtml=segsToHtml(topSegs,'#ffffff');
   const midHtml=segsToHtml(midSegs,'#004aad');
   const botHtml=segsToHtml(botSegs,'#ffffff');
@@ -1958,10 +1992,10 @@ function vThumbLines(text){
 // ・各行は帯の幅いっぱいに広がるサイズにする（行単位で調整。枠単位ではない）
 // ・上限は「全角 VTHUMB.maxChars 文字ぶんの幅」。これ以上は大きくしない
 // ・行を積んだ高さが帯に収まらない場合のみ、全行を同じ比率で縮める
-function vThumbLineSizes(lines, usableW, bandH, lh, maxChars, fill){
+function vThumbLineSizes(lines, usableW, bandH, lh, maxChars, fill, weight){
   const cap = Math.floor(usableW/(maxChars||VTHUMB.maxChars));
   let sizes = lines.map(segs=>{
-    const w = thumbCharWidth(segs);          // 全角=2, 半角=1
+    const w = thumbCharWidth(segs, weight);  // 全角=2（半角は字ごとの幅）
     if(!w) return cap;
     return Math.max(20, Math.min(cap, Math.floor(2*usableW/w)));
   });
@@ -2109,7 +2143,7 @@ function slideVThumb(key, o){
     const mc = n===2 ? VTHUMB.maxChars2 : (i===1 ? VTHUMB.maxCharsMid3 : VTHUMB.maxChars);
     const safeH = i===0 ? border-safeTop : safeBot-border;
     const off3 = (n!==2 && i===0) ? pillOff : 0;   // 3段構成の1段目：ラベルの下の残りに字を置く
-    const sizes = vThumbLineSizes(lines, usable, n===2 ? safeH-padY : heights[i]-off3, lh, mc, n===2 ? 1 : 0);
+    const sizes = vThumbLineSizes(lines, usable, n===2 ? safeH-padY : heights[i]-off3, lh, mc, n===2 ? 1 : 0, weight);
     if(n!==2 && off3) return vThumbBand(lines, sizes, weight, heights[i], st.bg, st.color, 'flex-start', off3+Math.max(0,Math.round((heights[i]-off3-sizes.reduce((a,f)=>a+f*lh,0))/2)), lh);
     if(n!==2) return vThumbBand(lines, sizes, weight, heights[i], st.bg, st.color, aligns[i], 0, lh);
     const margin = Math.round((safeH-sizes.reduce((a,f)=>a+f*lh,0))/2);

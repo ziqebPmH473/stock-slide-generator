@@ -55,6 +55,7 @@ function usRestore(){
   try{ const o = JSON.parse(localStorage.getItem(US_STATE_KEY) || 'null'); if(o) Object.assign(US, o); }catch(e){}
   // dot の保存を読み込んだとき：dot が取った日本語の社名を、この端末の社名の控えにも入れる（2026-12-12）
   if(US.names && typeof US.names === 'object'){ Object.assign(US_NAMES, US.names); delete US.names; try{ localStorage.setItem(US_NAMES_KEY, JSON.stringify(US_NAMES)); }catch(e){} }
+  for(const k of ['script', 'snsThumb', 'snsX']) if(/&(?:amp|lt|gt|quot|#\d+);/i.test(US[k] || '')) US[k] = usUnent(US[k]);   // 前に作った台本に入った &amp; も戻す
   US.parsed = US.report ? usParseReport(US.report) : null;
 }
 function usReset(){
@@ -419,7 +420,7 @@ function usCopyCollect(btn){ const t = usCollectPromptText(); if(t){ autoClip(t,
 
 function usReportChanged(){
   if(!usGuardField('usReport', 'レポートを変える', US.report || '')) return;
-  US.report = (document.getElementById('usReport') || {}).value || '';
+  US.report = ((document.getElementById('usReport') || {}).value || '').replace(/&amp;/g, '&');   // 貼った回答の &amp; も戻す（JSON なので &quot; などは触らない）
   US.parsed = US.report.trim() ? usParseReport(US.report) : null;
   usPersist(); usRenderReport(); usRenderEarnings();
 }
@@ -493,11 +494,20 @@ function usCopyFactCheck(btn){
   autoClip(usFactCheckPrompt((document.getElementById('usReport') || {}).value || ''), btn);   // assets/us-core.js
 }
 
+// AI の答えに混じる HTML の書き方（&amp; など）を元の字に戻す（2026-12-15 すみぽん「台本に & が入ると amp みたいな邪魔な文字が入る」。
+// AI が「S&P500」「M&A」を「S&amp;P500」と返すことがある。そのまま読み上げ・字幕・投稿文に出ていた）
+function usUnent(t){
+  return String(t == null ? '' : t)
+    .replace(/&(?:amp;)+(?=(?:amp|lt|gt|quot|apos|nbsp|#\d+|#x[0-9a-f]+);)/gi, '&')   // &amp;amp; のような二重のものも
+    .replace(/&(lt|gt|quot|apos|nbsp|amp);/gi, (_, k) => ({ lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', amp: '&' })[k.toLowerCase()])
+    .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(+n))
+    .replace(/&#x([0-9a-f]+);/gi, (_, n) => String.fromCodePoint(parseInt(n, 16)));
+}
 async function usAi(prompt, resources, cls){
   const res = await aiFetch('/api/analyze', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt, resources, temperature: 0.3, models: autoModelChain(cls || 'high') }) });
   const d = await res.json().catch(() => ({ ok: false, error: `HTTP ${res.status}` }));
   if(!d.ok) throw new Error(d.error || `HTTP ${res.status}`);
-  return { text: String(d.text || '').trim(), model: d.model || '' };
+  return { text: usUnent(d.text).trim(), model: d.model || '' };
 }
 async function usGenScript(btn){
   if(!US.data || !US.parsed) throw new Error('先に①データ取得と②レポートの貼付をしてください');
@@ -771,21 +781,32 @@ function usThumbText(){
 }
 // 縦サムネの初期値の改行（2026-11-16 すみぽん「〜は・〜の で改行。初期値なので必ずそこで改行でなくてよい」）：
 // 「は」「の」のあとで1回だけ改行する（「NYダウは／*小幅反発*」「金利上昇の／震源」）。2つ以上あれば、まん中に近いほう。
+// 2026-12-15 すみぽん「サムネの初期設定で改行が入っていない」：「は」「の」が無いときも、助詞（が・で・に・を・と…）や読点、それも無ければ字の種類の変わり目（英数字⇔日本語・カタカナ⇔漢字）で切る。
 // 強調の記号（* # %）で挟んだ言葉の中・文の最後・前後が1文字だけになる位置では切らない。欄で直せば、直した改行のまま
 function usVThumbBreak(text){
   const t = String(text || ''); if(!t || t.includes('\n')) return t;
   const plain = t.replace(/[*#%]/g, '').length;
-  let open = '', seen = 0, best = -1, bestGap = Infinity;
+  if(plain < 5) return t;   // 短い文は1行のまま
+  // 切れる位置（i の字のあとで切る）を、強いもの（は・の）→ 助詞・読点 → 字の種類の変わり目 の順に探し、それぞれまん中に近いほう
+  const tiers = [[], [], []];
+  let open = '', seen = 0;
   for(let i = 0; i < t.length; i++){
     const c = t[i];
     if('*#%'.includes(c)){ open = open === c ? '' : (open || c); continue; }
     seen++;
-    if((c === 'は' || c === 'の') && !open && seen >= 2 && plain - seen >= 2){
-      const gap = Math.abs(seen - plain / 2);
-      if(gap < bestGap){ bestGap = gap; best = i; }
-    }
+    if(seen < 2 || plain - seen < 2) continue;
+    // 強調の言葉の中では切らない。ただし、ちょうど閉じる直前（*NYダウは*）なら閉じた後ろで切る
+    const closes = open && t[i + 1] === open;
+    if(open && !closes) continue;
+    const at = closes ? i + 1 : i;
+    const next = t.slice(at + 1).replace(/^[*#%]+/, '')[0] || '';
+    const gap = Math.abs(seen - plain / 2);
+    if(c === 'は' || c === 'の') tiers[0].push({ at, gap });
+    else if('がでにをともへ、，'.includes(c) && !/[ぁ-ゖ]/.test(next)) tiers[1].push({ at, gap });
+    else if(/[A-Za-z0-9０-９Ａ-Ｚａ-ｚ]/.test(c) !== /[A-Za-z0-9０-９Ａ-Ｚａ-ｚ]/.test(next) || (/[ァ-ヶー]/.test(c) && /[一-龠]/.test(next)) || (/[一-龠]/.test(c) && /[ァ-ヶー]/.test(next)) || (/[ぁ-ゖ]/.test(c) && /[一-龠ァ-ヶ]/.test(next))) tiers[2].push({ at, gap });
   }
-  return best < 0 ? t : t.slice(0, best + 1) + '\n' + t.slice(best + 1);
+  const pick = tiers.map(a => a.sort((x, y) => x.gap - y.gap)[0]).find(Boolean);
+  return pick ? t.slice(0, pick.at + 1) + '\n' + t.slice(pick.at + 1) : t;
 }
 // 縦サムネの1段目・2段目。手で直していないあいだは、横のサムネの文言の上段・中段（「は」「の」のあとで改行）
 function usVThumbTexts(){
@@ -1159,4 +1180,137 @@ async function usSyncBoot(){
     if(same && await usSyncCheckRemote()) return;   // 違う版があれば知らせる（2026-12-14。東証版と同じ）
     if(cur && !same) usSyncKick();   // サーバーにまだ無い回は送っておく
   }catch(e){}
+}
+
+// ---------- ④SNS の画像投稿（2026-12-15 すみぽん「米国版にも画像投稿がほしい。東証版と同じイメージ」）----------
+// 東証版の ④SNS の画像投稿（index.html の snsImgMake）と同じ作り：
+// ・1枚目は縦サムネ（3:4・1080×1440。③動画の縦サムネの文言。左上に丸いラベル、右上に日付、下は「スワイプで詳細をみる」）
+// ・そのあとに③動画のデータから、動画に入る場面（表紙は除く。動画の設定で外した場面も除く）を、描き終わった状態の画像（1080×1440）にする。
+//   決算一覧が2ページのときは、1ページずつ別の画像にする
+// ・投稿文は場面ごとの台本（③で手で直した場面はその文）に見出しを付けてつなぐ（AI は使わない）。ハッシュタグは X投稿文の最後の行
+let usImgOut = null;   // { date, files:[{name,blob,url,title}], caption, ttTitle }
+const US_IMG_HEAD = { cover: '', index: '📊 米国主要株価指数', usOthers: '📈 その他の株価指数', usAssets: '💱 為替・国債・コモディティ', news: '📰 市場のニュース', usStocks: '🔎 個別株ニュース', usEarnings1: '📑 決算', summary: '📝 まとめ' };
+function usImgStatus(msg, cls){ usStatus('usImgStatus', msg, cls); }
+function usImgScenes(KV, saved, data){
+  const st = KV.tse.ensureSettings(saved.settings || null, 'us'), u = data.us || {};
+  const has = {
+    index: () => (data.charts || []).length + (data.others || []).length > 0,
+    usOthers: () => (u.others || []).length > 0, usJapan: () => (u.japan || []).length > 0,
+    usAssets: () => (u.assets || []).length > 0, usStocks: () => (u.stocks || []).length > 0,
+    usEarnings1: () => ((u.earnings || [])[0] || []).length > 0,
+    news: () => (data.news || []).length > 0,
+    summary: () => !!data.summary && (!!data.summary.feature || (data.summary.points || []).length > 0),
+  };
+  const out = [];
+  for(const s of (st.scenes || [])){
+    if(s.enabled === false || !has[s.id] || !has[s.id]()) continue;
+    if(s.id === 'usEarnings1'){
+      const pages = (u.earnings || []).filter(p => (p || []).length);
+      pages.forEach((p, i) => out.push({ id: s.id, title: s.title + (pages.length > 1 ? `（${i + 1}/${pages.length}）` : ''), data: Object.assign({}, data, { us: Object.assign({}, u, { earnings: [p] }) }) }));
+    } else out.push({ id: s.id, title: s.title, data });
+  }
+  return out;
+}
+function usImgCaption(data, saved){
+  const nar = (saved.settings && saved.settings.narration) || {};
+  const [y, m, d] = data.date.split('-').map(Number);
+  const wd = '日月火水木金土'[new Date(data.date + 'T00:00:00').getDay()];
+  const L = [`📊 ${m}月${d}日（${wd}）米国マーケット振り返り`];
+  for(const id of Object.keys(US_IMG_HEAD)){
+    const n = nar[id]; if(!n) continue;
+    const src = String(n.src || '').trim(), txt = String(n.text || '').trim();
+    const edited = txt && src && txt !== usReading(src).trim() && txt !== src;   // ③で手で直した
+    const t = (edited ? txt : (src || txt)).trim(); if(!t) continue;
+    if(id !== 'cover') L.push('');
+    if(US_IMG_HEAD[id]) L.push(US_IMG_HEAD[id]);
+    L.push(t);
+  }
+  // ハッシュタグ：X投稿文の最後の行（# で始まる）。無ければ定型＋⚙設定のハッシュタグ
+  const last = String(US.snsX || '').trim().split('\n').pop() || '';
+  const tags = last.trim().startsWith('#') ? last.trim() : usFixedTags('#米国株 #NYダウ #ナスダック #SP500 #株式投資');
+  const half = typeof ssgHalfWidth === 'function' ? ssgHalfWidth : (x => x);
+  const polish = typeof snsImgPolish === 'function' ? snsImgPolish : half;
+  return usUnent(polish(L.join('\n'))) + '\n\n' + half(tags);
+}
+async function usImgThumb(date){
+  const texts = usVThumbTexts(); if(!texts.some(Boolean)) return null;
+  const sz = VTHUMB_SIZES['34'], [y, m, d] = date.split('-').map(Number);
+  const box = document.getElementById('renderTarget'); if(!box) return null;
+  box.innerHTML = slideVThumb('34', { n: 2, texts, pill: '画像で米国株振り返り', foot: 'スワイプで詳細をみる', date: `${y}.${m}.${d}` });
+  await new Promise(r => setTimeout(r, 200));
+  try{
+    const c = await html2canvas(box.querySelector('.slide'), { width: sz.w, height: sz.h, scale: 1, useCORS: true, allowTaint: true, backgroundColor: '#000000', logging: false });
+    try{ return await canvasPng(c); } finally{ c.width = c.height = 0; }
+  }finally{ box.innerHTML = ''; }
+}
+async function usImgMake(btn){
+  const saved = usVidLoad();
+  if(!saved || !saved.data || !/^\d{4}-\d{2}-\d{2}$/.test(saved.data.date || '')){ usImgStatus('先に ③動画 で動画のデータを作ってください', 'error'); return; }
+  btn.disabled = true;
+  try{
+    usImgStatus('動画の部品を読み込んでいます…');
+    const KV = await vidLoadLib();
+    const data = usSummaryFallback(Object.assign({}, saved.data, { thumbnail: null, thumbnail_portrait: null }));
+    const scenes = usImgScenes(KV, saved, data);
+    if(!scenes.length){ usImgStatus('画像にできる場面がありません', 'error'); return; }
+    usImgStatus('サムネを作っています…');
+    const run = typeof vidQueue === 'function' ? vidQueue : (fn => fn());
+    const thumb = await run(() => usImgThumb(data.date));   // renderTarget を動画のサムネ作りと同時に使わない
+    const blobs = await KV.tse.stills(scenes.map(s => ({ kind: 'scene', scene: s.id, data: s.data })), { onProgress: (n, all) => usImgStatus(`画像を作っています… ${n}/${all}`) });
+    const list = scenes.map((s, i) => ({ title: s.title, blob: blobs[i] }));
+    if(thumb) list.unshift({ title: 'サムネ', blob: thumb });
+    if(usImgOut) usImgOut.files.forEach(f => URL.revokeObjectURL(f.url));
+    const ymd = data.date.replace(/-/g, ''), md = data.date.split('-').map(Number);
+    usImgOut = { date: data.date,
+      files: list.map((x, i) => ({ title: x.title, name: `usmarket_${ymd}_${String(i + 1).padStart(2, '0')}.png`, blob: x.blob, url: URL.createObjectURL(x.blob) })),
+      caption: usImgCaption(data, saved),
+      ttTitle: `米国マーケット振り返り｜${data.headline ? data.headline + `（${md[1]}/${md[2]}）` : `${md[1]}/${md[2]}`}` };
+    usImgRender();
+    usImgStatus(`✅ ${list.length}枚できました` + (thumb ? '' : '（縦サムネの文言が空なので、サムネは入れていません）'), thumb ? 'ok' : '');
+  }catch(e){ usImgStatus('❌ ' + e.message, 'error'); }
+  finally{ btn.disabled = false; }
+}
+function usImgRender(){
+  const el = document.getElementById('usImgResult'); if(!el || !usImgOut) return;
+  const o = usImgOut, canShare = !!(navigator.canShare && window.File);
+  el.innerHTML = `
+    <div class="auto-row" style="margin-top:6px;"><span class="mut">${o.files.length}枚</span>
+      <button class="btn-sm" onclick="usImgSave(this)" title="画像を1枚ずつのファイルで続けて保存（${autoEsc(o.files[0].name)} から）">⬇ まとめて保存</button>
+      ${canShare ? `<button class="btn-mini" onclick="usImgShare(this)" title="画像を、ほかのアプリ（各 SNS）に渡す。投稿文はクリップボードにコピーしておくので、投稿画面に貼り付けてください">📤 共有</button>` : ''}
+      <button class="btn-mini" onclick="usImgZip(this)" title="画像と投稿文を、1つの ZIP にまとめて保存">📦 ZIP</button>
+    </div>
+    <div style="display:flex;gap:6px;overflow-x:auto;padding-bottom:4px;">${o.files.map(f => `<a href="${f.url}" target="_blank" title="${autoEsc(f.name)}（${autoEsc(f.title)}）" style="flex:none;"><img src="${f.url}" alt="${autoEsc(f.title)}" style="height:200px;border-radius:6px;border:1px solid var(--border);"></a>`).join('')}</div>
+    <div class="auto-row" style="margin-top:4px;"><span class="mut">投稿文（Instagram・TikTok の説明文など）</span><span id="usImgCapN" class="mut">${o.caption.length}文字</span><button class="btn-mini" onclick="usCopy('usImgCap', this)">📋 コピー</button></div>
+    <textarea id="usImgCap" oninput="document.getElementById('usImgCapN').textContent=this.value.length+'文字'" rows="6" style="resize:vertical;font-size:12px;margin-top:2px;">${autoEsc(o.caption)}</textarea>
+    <div class="auto-row" style="margin-top:6px;"><span class="mut">TikTok タイトル</span><button class="btn-mini" onclick="usCopy('usImgTt', this)">📋 コピー</button></div>
+    <input id="usImgTt" value="${autoEsc(o.ttTitle).replace(/"/g, '&quot;')}" style="width:100%;font-size:12px;background:var(--bg);border:1px solid var(--border);color:var(--text);padding:4px 6px;border-radius:5px;">`;
+}
+const usImgCapText = () => (document.getElementById('usImgCap') || {}).value ?? (usImgOut && usImgOut.caption) ?? '';
+async function usImgSave(btn){
+  if(!usImgOut) return;
+  for(const f of usImgOut.files){ const a = document.createElement('a'); a.href = f.url; a.download = f.name; a.click(); await new Promise(r => setTimeout(r, 400)); }
+  if(typeof autoFlash === 'function') autoFlash(btn);
+}
+async function usImgShare(btn){
+  if(!usImgOut) return;
+  const files = usImgOut.files.map(f => new File([f.blob], f.name, { type: 'image/png' }));
+  try{ await navigator.clipboard.writeText(usImgCapText()); }catch(e){}
+  try{
+    if(!navigator.canShare({ files })) throw new Error('この端末では画像を共有できません（⬇ まとめて保存を使ってください）');
+    await navigator.share({ files });
+  }catch(e){ if(e.name !== 'AbortError') usImgStatus('❌ ' + e.message, 'error'); }
+}
+async function usImgZip(btn){
+  if(!usImgOut) return;
+  btn.disabled = true;
+  try{
+    const zip = new JSZip();
+    for(const f of usImgOut.files) zip.file(f.name, f.blob);
+    zip.file('投稿文.txt', usImgCapText());
+    zip.file('TikTok.txt', `【タイトル】\n${(document.getElementById('usImgTt') || {}).value ?? usImgOut.ttTitle}\n\n【説明文】\n${usImgCapText()}\n`);
+    const blob = await zip.generateAsync({ type: 'blob' });
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `usmarket_${usImgOut.date.replace(/-/g, '')}_images.zip`; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  }catch(e){ usImgStatus('❌ ' + e.message, 'error'); }
+  finally{ btn.disabled = false; }
 }
