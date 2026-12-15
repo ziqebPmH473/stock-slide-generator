@@ -1165,7 +1165,8 @@ Appier G|4180|818|+96|+13.30%
     <div style="border-top:1px solid var(--border);margin-top:10px;padding-top:10px;">
       <div class="auto-row">
         <strong style="font-size:12px;color:var(--text);">画像投稿（動画のスライド）</strong>
-        <button class="btn-sm" onclick="snsImgMake(this)" title="1枚目に縦サムネ（3:4）、そのあとに③動画の各スライド（表紙は除く）を、描き終わった状態の画像（1080×1440・3:4）にまとめる">🖼 スライド画像を作る</button>
+        <span class="sns-img-ratio-slot"></span>
+        <button class="btn-sm" onclick="snsImgMake(this)" title="1枚目に縦サムネ、そのあとに③動画の各スライド（表紙は除く）を、描き終わった状態の画像（左で選んだ大きさ：4:5＝1080×1350・3:4＝1080×1440）にまとめる">🖼 スライド画像を作る</button>
         <span id="snsImgStatus" style="font-size:11px;color:var(--muted);"></span>
       </div>
       <div id="snsImgResult"></div>
@@ -1327,7 +1328,8 @@ Appier G|4180|818|+96|+13.30%
     <div style="border-top:1px solid var(--border);margin-top:10px;padding-top:10px;">
       <div class="auto-row">
         <strong style="font-size:12px;color:var(--text);">画像投稿（動画のスライド）</strong>
-        <button class="btn-sm" onclick="usImgMake(this)" title="1枚目に縦サムネ（3:4）、そのあとに③動画の各場面（表紙は除く）を、描き終わった状態の画像（1080×1440・3:4）にまとめる">🖼 スライド画像を作る</button>
+        <span class="sns-img-ratio-slot"></span>
+        <button class="btn-sm" onclick="usImgMake(this)" title="1枚目に縦サムネ、そのあとに③動画の各場面（表紙は除く）を、描き終わった状態の画像（左で選んだ大きさ：4:5＝1080×1350・3:4＝1080×1440）にまとめる">🖼 スライド画像を作る</button>
         <span id="usImgStatus" class="mut"></span>
       </div>
       <div id="usImgResult"></div>
@@ -1944,6 +1946,12 @@ function slideThumb(text){
 // その間に本文の帯（2段構成／3段構成を選択可）を積む。
 // 各段は別々の入力枠（1段目/2段目/3段目）で編集し、枠内の改行はそのまま改行位置になる。
 const VTHUMB_SIZES = { '45':{w:1080,h:1350,label:'4x5'}, '916':{w:1080,h:1920,label:'9x16'}, '34':{w:1080,h:1440,label:'3x4'} };   // 34：④SNS の画像投稿の1枚目（選ぶ欄には出さない）
+// 画像投稿（④SNS。東証版・米国版）の大きさ（2026-12-15 すみぽん「4:5 を追加。3:4 は残して選べるように。初期値は 4:5」）。選んだものはこの端末に覚える
+const SNS_IMG_RATIO_KEY='ssg_snsImgRatio';
+function snsImgRatio(){ try{ const v=localStorage.getItem(SNS_IMG_RATIO_KEY); return v==='34' ? '34' : '45'; }catch(e){ return '45'; } }
+function snsImgRatioSet(v){ try{ localStorage.setItem(SNS_IMG_RATIO_KEY, v==='34'?'34':'45'); }catch(e){} document.querySelectorAll('select.sns-img-ratio').forEach(el=>{ el.value=snsImgRatio(); }); }
+function snsImgRatioSelect(){ return `<select class="sns-img-ratio" onchange="snsImgRatioSet(this.value)" title="画像の大きさ（4:5＝1080×1350・3:4＝1080×1440）。両方の画像投稿（東証版・米国版）で同じ" style="background:var(--bg);border:1px solid var(--border);color:var(--text);padding:3px 5px;border-radius:5px;font-size:12px;"><option value="45">4:5</option><option value="34">3:4</option></select>`; }
+document.addEventListener('DOMContentLoaded', ()=>{ document.querySelectorAll('span.sns-img-ratio-slot').forEach(el=>{ el.innerHTML=snsImgRatioSelect(); }); snsImgRatioSet(snsImgRatio()); });
 // 丸いラベル（④SNS の画像投稿の1枚目。決算分析の縦サムネと同じ白枠・白字の丸帯。2026-12-14 すみぽん）
 // 決算分析の縦サムネを 3:4 に切ったときと同じ見え方：上の日付のバーは無し、ラベルは左上、日付は同じ段の右上（どちらも 3:4 の枠内）
 const VTHUMB_PILL = { fs:48, top:48, padY:12, padX:28, bd:4, gap:24, dateFs:46 };
@@ -2593,6 +2601,7 @@ function switchTab(name){
   document.getElementById('tabBtnAuto').classList.toggle('active', name === 'auto');
   document.getElementById('tabBtnFull').classList.toggle('active', full);
   if(!isManual){ autoInitSteps(); let k=window.__autoStepK||'1'; if(!full && k==='v') k='1'; autoStep(k); }
+  syncBannerPlace('ssgSyncNotice');   // 東証版の読み込みの案内は、開いた東証版のタブ（手動版・自動版）の中へ
 }
 
 // ==================== AI用タブ（2026-11-14）====================
@@ -4333,13 +4342,31 @@ async function ssgSyncCheckRemote(boot){
   finally{ ssgSyncBusy=false; if(boot) ssgSyncReady=true; ssgLoadingHide(); }
 }
 // ⚙設定の一覧（直近10日。開くとその日の作業に置き換える）
-// 知らせ（画面の上。読み込むかは人が決める）
-function ssgSyncNotice(msg, day){
-  let el=document.getElementById('ssgSyncNotice');
-  if(!el){ el=document.createElement('div'); el.id='ssgSyncNotice'; el.style.cssText='position:fixed;top:8px;left:50%;transform:translateX(-50%);z-index:9998;max-width:calc(100% - 32px);background:#1e3a5f;color:#e2e8f0;border:1px solid #3b82f6;border-radius:8px;padding:8px 12px;font-size:12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;box-shadow:0 4px 12px rgba(0,0,0,.4);'; document.body.appendChild(el); }
-  el.innerHTML=`<span>${autoEsc(msg)}</span><button class="btn-mini" onclick="ssgSyncOpenDay('${autoEsc(day)}')">読み込む</button><button class="btn-mini" onclick="ssgSyncNoticeHide()">このまま続ける</button>`;
+// 知らせ（読み込むかは人が決める）。2026-12-15 すみぽん「米国版や週間まとめを触りたいのに、東証版の読み込みが出るのがうっとうしい」：
+// 画面の上に浮かせず、その作業のタブの中（いちばん上。スクロールしても上に残る）に出す。ほかのタブを開いているあいだは見えず、
+// そのタブのボタンに「☁」の印だけ付ける。東証版＝全自動版・自動版・手動版（開いているほう）、米国版＝米国版のタブ（us.js の usSyncNotice）
+const SYNC_BANNER_CSS='position:sticky;top:0;z-index:50;margin:0 0 10px;background:#1e3a5f;color:#e2e8f0;border:1px solid #3b82f6;border-radius:8px;padding:8px 12px;font-size:12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;box-shadow:0 4px 12px rgba(0,0,0,.4);';
+const SYNC_BANNER_SPOTS={ ssgSyncNotice:{ panels:['tabAuto','tabManual'], btns:['tabBtnFull','tabBtnAuto','tabBtnManual'] }, usSyncNotice:{ panels:['tabUs'], btns:['tabBtnUs'] } };
+function syncBannerPlace(id){
+  const el=document.getElementById(id), spot=SYNC_BANNER_SPOTS[id]; if(!el||!spot) return;
+  const panel=spot.panels.map(x=>document.getElementById(x)).find(x=>x&&x.classList.contains('active')) || document.getElementById(spot.panels[0]);
+  if(panel && (el.parentElement!==panel || panel.firstElementChild!==el)) panel.insertBefore(el, panel.firstChild);
 }
-function ssgSyncNoticeHide(){ const el=document.getElementById('ssgSyncNotice'); if(el) el.remove(); }
+function syncBannerShow(id, html){
+  let el=document.getElementById(id);
+  if(!el){ el=document.createElement('div'); el.id=id; el.style.cssText=SYNC_BANNER_CSS; }
+  el.innerHTML=html;
+  syncBannerPlace(id);
+  for(const b of SYNC_BANNER_SPOTS[id].btns){ const btn=document.getElementById(b); if(btn && !btn.querySelector('.sync-mark')) btn.insertAdjacentHTML('beforeend','<span class="sync-mark" title="サーバー保存にこの端末と違う版があります（タブを開くと案内が出ます）" style="margin-left:3px;">☁</span>'); }
+}
+function syncBannerHide(id){
+  const el=document.getElementById(id); if(el) el.remove();
+  for(const b of (SYNC_BANNER_SPOTS[id]||{btns:[]}).btns){ const m=document.querySelector('#'+b+' .sync-mark'); if(m) m.remove(); }
+}
+function ssgSyncNotice(msg, day){
+  syncBannerShow('ssgSyncNotice', `<span>${autoEsc(msg)}</span><button class="btn-mini" onclick="ssgSyncOpenDay('${autoEsc(day)}')">読み込む</button><button class="btn-mini" onclick="ssgSyncNoticeHide()">このまま続ける</button>`);
+}
+function ssgSyncNoticeHide(){ syncBannerHide('ssgSyncNotice'); }
 // 一覧の行。3日より前の日は「それより前」にたたむ（消さない。2026-12-03 すみぽん）
 const SSG_SYNC_OPEN_DAYS=3;
 function ssgSyncRows(days, rowFn){
@@ -5392,10 +5419,11 @@ function snsImgCaption(d, ids){
   if(on('rise') && (d.rise||[])[0]) L.push(`・値上がり率1位：${d.rise[0].name}（${wkPct(d.rise[0].pct)}）`);
   if(on('fall') && (d.fall||[])[0]) L.push(`・値下がり率1位：${d.fall[0].name}（${wkPct(d.fall[0].pct)}）`);
   if(on('trading') && (d.trading||[])[0]){ const x=d.trading[0]; L.push(`・売買代金1位：${x.name}${x.amount!=null?`（${wkOkuText(x.amount)}）`:''}`); }
-  // ハッシュタグ：各ランキングの1位の銘柄から（足りなければ2位・3位…）5つまで＋定型のタグ＋⚙設定の固定ハッシュタグ
-  const lists=[on('rise')&&d.rise, on('fall')&&d.fall, on('trading')&&d.trading, on('contrib')&&d.contrib&&d.contrib.plus, on('contrib')&&d.contrib&&d.contrib.minus].filter(Boolean);
+  // ハッシュタグ：画像に入れた場面で取り上げた銘柄を全部（各ランキングの1位から順に。2026-12-15 すみぽん「取り上げた銘柄を羅列」。前は5つまで）＋定型のタグ＋⚙設定の固定ハッシュタグ
+  const lists=[on('rise')&&d.rise, on('fall')&&d.fall, on('trading')&&d.trading, on('contrib')&&d.contrib&&d.contrib.plus, on('contrib')&&d.contrib&&d.contrib.minus].filter(Boolean).map(l=>l.slice(0,5));   // 画像に出るのは各5銘柄まで
   const seen=new Set(), tags=[];
-  for(let r=0; r<5 && tags.length<5; r++) for(const l of lists){ if(tags.length>=5) break; const x=l[r]; if(!x||!x.name) continue; const k=x.code||x.name, t=wkTagName(x.name); if(!t || seen.has(k)) continue; seen.add(k); tags.push('#'+t); }
+  const maxLen=Math.max(0, ...lists.map(l=>l.length));
+  for(let r=0; r<maxLen; r++) for(const l of lists){ const x=l[r]; if(!x||!x.name) continue; const k=x.code||x.name, t=wkTagName(x.name); if(!t || seen.has(k)) continue; seen.add(k); tags.push('#'+t); }
   const sm=d.summary||{};
   const body=[
     `📊【東証マーケット振り返り】${wkMd(d.date)}`,
@@ -5407,11 +5435,12 @@ function snsImgCaption(d, ids){
   return autoAppendFixedHashtags(snsShortHoldings(body));   // 「ホールディングス」は X 投稿文と同じく省く
 }
 // 1枚目のサムネ（③動画の縦サムネの文言で、3:4・1080×1440。左上に「画像で東証振り返り」の丸いラベル、右上に日付、下は「スワイプで詳細をみる」。2026-12-14 すみぽん）
-async function snsImgThumb(date){
+async function snsImgThumb(date, key){
   if(!vThumbTexts().some(t=>t&&t.trim())) return null;
-  const sz=VTHUMB_SIZES['34'], [y,m,d]=date.split('-').map(Number);
+  key=key||'34';
+  const sz=VTHUMB_SIZES[key], [y,m,d]=date.split('-').map(Number);
   const box=document.getElementById('renderTarget');
-  box.innerHTML=slideVThumb('34', { pill:'画像で東証振り返り', foot:'スワイプで詳細をみる', date:`${y}.${m}.${d}` });
+  box.innerHTML=slideVThumb(key, { pill:'画像で東証振り返り', foot:'スワイプで詳細をみる', date:`${y}.${m}.${d}` });
   await new Promise(r=>setTimeout(r,200));
   try{
     const c=await html2canvas(box.querySelector('.slide'),{width:sz.w,height:sz.h,scale:1,useCORS:true,allowTaint:true,backgroundColor:'#000000',logging:false});
@@ -5524,8 +5553,9 @@ async function snsImgMake(btn){
     if(!scenes.length){ snsImgStatus('画像にできる場面がありません','error'); return; }
     const data=Object.assign({}, saved.data, { news_image:newsImgUrl||null, thumbnail:null, thumbnail_portrait:null });
     snsImgStatus('サムネを作っています…');
-    const thumb=await vidQueue(()=>snsImgThumb(data.date));   // renderTarget を動画のサムネ作りと同時に使わない
-    const blobs=await KV.tse.stills(scenes.map(s=>({ kind:'scene', scene:s.id, data })), { onProgress:(n, all)=>snsImgStatus(`画像を作っています… ${n}/${all}`) });
+    const key=snsImgRatio(), sz=VTHUMB_SIZES[key];   // 4:5（初期値）か 3:4
+    const thumb=await vidQueue(()=>snsImgThumb(data.date, key));   // renderTarget を動画のサムネ作りと同時に使わない
+    const blobs=await KV.tse.stills(scenes.map(s=>({ kind:'scene', scene:s.id, data })), { width:sz.w, height:sz.h, onProgress:(n, all)=>snsImgStatus(`画像を作っています… ${n}/${all}`) });
     if(thumb){ scenes.unshift({ id:'thumbnail', title:'サムネ' }); blobs.unshift(thumb); }
     if(snsImgOut) snsImgOut.files.forEach(f=>URL.revokeObjectURL(f.url));
     const ymd=data.date.replace(/-/g,'');
@@ -5534,7 +5564,7 @@ async function snsImgMake(btn){
       caption:snsImgScriptCaption(data, saved, snsImgCaption(data, scenes.map(s=>s.id))),   // 台本が無いときは今までの定型文
       ttTitle:`東証マーケット振り返り｜${data.headline?data.headline+'（'+wkMdShort(data.date)+'）':wkMd(data.date)}` };
     snsImgRender();
-    snsImgStatus(`✅ ${scenes.length}枚できました（${wkMd(data.date)}）`+(thumb?'':'（サムネ文言が空なので、サムネは入れていません）'), thumb?'ok':'');
+    snsImgStatus(`✅ ${scenes.length}枚できました（${wkMd(data.date)}・${key==='34'?'3:4':'4:5'}）`+(thumb?'':'（サムネ文言が空なので、サムネは入れていません）'), thumb?'ok':'');
   }catch(e){ snsImgStatus('❌ '+e.message,'error'); }
   finally{ btn.disabled=false; }
 }

@@ -619,8 +619,12 @@ function usMirror(srcId, dstId){
 // ---------- 起動 ----------
 let _usReady = false;
 // 米国版のタブを開くたびに呼ばれる（index.html の switchTab）。準備は最初の1回だけ、対象日の欄は開くたびに直近の日にする（2026-11-16）
+let usLastCheck = 0;
 function usInit(){
+  // 2回目からは、開くたびにサーバーの別の版を確かめる（30秒に1回まで。知らせはこのタブの中に出る）
+  if(_usReady && Date.now() - usLastCheck > 30000 && !(typeof ssgExportingNow === 'function' && ssgExportingNow())){ usLastCheck = Date.now(); usSyncCheckRemote().catch(() => {}); }
   if(!_usReady){
+    usLastCheck = Date.now();
     _usReady = true;
     usRestore(); usFillSettings(); usModelInit(); usRenderAll();
     usStep(US.step || '1');
@@ -1030,12 +1034,11 @@ async function usSyncSameAsServer(date){
   }catch(e){ return false; }
 }
 // 知らせ（画面の上。読み込むかは人が決める。東証版の ssgSyncNotice と同じ形）
+// 米国版のタブの中に出す（index.html の syncBannerShow。ほかのタブを開いているあいだは、米国版のボタンに ☁ の印だけ）
 function usSyncNotice(msg, date){
-  let el = document.getElementById('usSyncNotice');
-  if(!el){ el = document.createElement('div'); el.id = 'usSyncNotice'; el.style.cssText = 'position:fixed;top:56px;left:50%;transform:translateX(-50%);z-index:9998;max-width:calc(100% - 32px);background:#1e3a5f;color:#e2e8f0;border:1px solid #3b82f6;border-radius:8px;padding:8px 12px;font-size:12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;box-shadow:0 4px 12px rgba(0,0,0,.4);'; document.body.appendChild(el); }
-  el.innerHTML = `<span>${autoEsc(msg)}</span><button class="btn-mini" onclick="usSyncNoticeHide();usSyncOpenBtn('${autoEsc(date)}')">読み込む</button><button class="btn-mini" onclick="usSyncNoticeHide()">このまま続ける</button>`;
+  syncBannerShow('usSyncNotice', `<span>${autoEsc(msg)}</span><button class="btn-mini" onclick="usSyncNoticeHide();usSyncOpenBtn('${autoEsc(date)}')">読み込む</button><button class="btn-mini" onclick="usSyncNoticeHide()">このまま続ける</button>`);
 }
-function usSyncNoticeHide(){ const el = document.getElementById('usSyncNotice'); if(el) el.remove(); }
+function usSyncNoticeHide(){ syncBannerHide('usSyncNotice'); }
 // 開いたとき・戻ってきたとき：サーバーにこの端末と違う版があれば知らせる（読み込みは手動）。違う版があれば true
 async function usSyncCheckRemote(){
   const cur = usSyncDate(); if(!cur || usSyncOff || usSyncBusy) return false;
@@ -1184,7 +1187,8 @@ async function usSyncBoot(){
 
 // ---------- ④SNS の画像投稿（2026-12-15 すみぽん「米国版にも画像投稿がほしい。東証版と同じイメージ」）----------
 // 東証版の ④SNS の画像投稿（index.html の snsImgMake）と同じ作り：
-// ・1枚目は縦サムネ（3:4・1080×1440。③動画の縦サムネの文言。左上に丸いラベル、右上に日付、下は「スワイプで詳細をみる」）
+// ・大きさは 4:5（1080×1350。初期値）か 3:4（1080×1440）。東証版と同じ選択（index.html の snsImgRatio）
+// ・1枚目は縦サムネ（③動画の縦サムネの文言。左上に丸いラベル、右上に日付、下は「スワイプで詳細をみる」）
 // ・そのあとに③動画のデータから、動画に入る場面（表紙は除く。動画の設定で外した場面も除く）を、描き終わった状態の画像（1080×1440）にする。
 //   決算一覧が2ページのときは、1ページずつ別の画像にする
 // ・投稿文は場面ごとの台本（③で手で直した場面はその文）に見出しを付けてつなぐ（AI は使わない）。ハッシュタグは X投稿文の最後の行
@@ -1211,7 +1215,15 @@ function usImgScenes(KV, saved, data){
   }
   return out;
 }
-function usImgCaption(data, saved){
+function usImgStockTags(data, ids){
+  const u = data.us || {}, on = id => !ids || ids.includes(id);
+  const list = [...(on('usStocks') ? (u.stocks || []) : []), ...(on('usEarnings1') ? (u.earnings || []).flat() : [])];
+  const tagName = typeof wkTagName === 'function' ? wkTagName : (n => String(n || '').replace(/[\s#&'.,()（）・]/g, ''));
+  const seen = new Set(), out = [];
+  for(const x of list){ const k = x && (x.symbol || x.name); const t = x && tagName(usJa(x.symbol) || x.name); if(!t || seen.has(k)) continue; seen.add(k); out.push('#' + t); }
+  return out;
+}
+function usImgCaption(data, saved, ids){
   const nar = (saved.settings && saved.settings.narration) || {};
   const [y, m, d] = data.date.split('-').map(Number);
   const wd = '日月火水木金土'[new Date(data.date + 'T00:00:00').getDay()];
@@ -1227,16 +1239,19 @@ function usImgCaption(data, saved){
   }
   // ハッシュタグ：X投稿文の最後の行（# で始まる）。無ければ定型＋⚙設定のハッシュタグ
   const last = String(US.snsX || '').trim().split('\n').pop() || '';
-  const tags = last.trim().startsWith('#') ? last.trim() : usFixedTags('#米国株 #NYダウ #ナスダック #SP500 #株式投資');
+  const base = last.trim().startsWith('#') ? last.trim() : usFixedTags('#米国株 #NYダウ #ナスダック #SP500 #株式投資');
+  // 取り上げた銘柄（個別株・決算一覧。画像に入れた場面の分）を前に並べる（2026-12-15 すみぽん「ハッシュタグに銘柄名がほしい。取り上げた銘柄を羅列」）
+  const tags = usImgStockTags(data, ids).concat(base.split(/\s+/).filter(Boolean)).filter((t, i, a) => a.indexOf(t) === i).join(' ');
   const half = typeof ssgHalfWidth === 'function' ? ssgHalfWidth : (x => x);
   const polish = typeof snsImgPolish === 'function' ? snsImgPolish : half;
   return usUnent(polish(L.join('\n'))) + '\n\n' + half(tags);
 }
-async function usImgThumb(date){
+async function usImgThumb(date, key){
   const texts = usVThumbTexts(); if(!texts.some(Boolean)) return null;
-  const sz = VTHUMB_SIZES['34'], [y, m, d] = date.split('-').map(Number);
+  key = key || '34';
+  const sz = VTHUMB_SIZES[key], [y, m, d] = date.split('-').map(Number);
   const box = document.getElementById('renderTarget'); if(!box) return null;
-  box.innerHTML = slideVThumb('34', { n: 2, texts, pill: '画像で米国株振り返り', foot: 'スワイプで詳細をみる', date: `${y}.${m}.${d}` });
+  box.innerHTML = slideVThumb(key, { n: 2, texts, pill: '画像で米国株振り返り', foot: 'スワイプで詳細をみる', date: `${y}.${m}.${d}` });
   await new Promise(r => setTimeout(r, 200));
   try{
     const c = await html2canvas(box.querySelector('.slide'), { width: sz.w, height: sz.h, scale: 1, useCORS: true, allowTaint: true, backgroundColor: '#000000', logging: false });
@@ -1255,18 +1270,19 @@ async function usImgMake(btn){
     if(!scenes.length){ usImgStatus('画像にできる場面がありません', 'error'); return; }
     usImgStatus('サムネを作っています…');
     const run = typeof vidQueue === 'function' ? vidQueue : (fn => fn());
-    const thumb = await run(() => usImgThumb(data.date));   // renderTarget を動画のサムネ作りと同時に使わない
-    const blobs = await KV.tse.stills(scenes.map(s => ({ kind: 'scene', scene: s.id, data: s.data })), { onProgress: (n, all) => usImgStatus(`画像を作っています… ${n}/${all}`) });
+    const key = typeof snsImgRatio === 'function' ? snsImgRatio() : '34', sz = VTHUMB_SIZES[key];   // 4:5（初期値）か 3:4。東証版の画像投稿と同じ選択
+    const thumb = await run(() => usImgThumb(data.date, key));   // renderTarget を動画のサムネ作りと同時に使わない
+    const blobs = await KV.tse.stills(scenes.map(s => ({ kind: 'scene', scene: s.id, data: s.data })), { width: sz.w, height: sz.h, onProgress: (n, all) => usImgStatus(`画像を作っています… ${n}/${all}`) });
     const list = scenes.map((s, i) => ({ title: s.title, blob: blobs[i] }));
     if(thumb) list.unshift({ title: 'サムネ', blob: thumb });
     if(usImgOut) usImgOut.files.forEach(f => URL.revokeObjectURL(f.url));
     const ymd = data.date.replace(/-/g, ''), md = data.date.split('-').map(Number);
     usImgOut = { date: data.date,
       files: list.map((x, i) => ({ title: x.title, name: `usmarket_${ymd}_${String(i + 1).padStart(2, '0')}.png`, blob: x.blob, url: URL.createObjectURL(x.blob) })),
-      caption: usImgCaption(data, saved),
+      caption: usImgCaption(data, saved, scenes.map(s => s.id)),
       ttTitle: `米国マーケット振り返り｜${data.headline ? data.headline + `（${md[1]}/${md[2]}）` : `${md[1]}/${md[2]}`}` };
     usImgRender();
-    usImgStatus(`✅ ${list.length}枚できました` + (thumb ? '' : '（縦サムネの文言が空なので、サムネは入れていません）'), thumb ? 'ok' : '');
+    usImgStatus(`✅ ${list.length}枚できました（${key === '34' ? '3:4' : '4:5'}）` + (thumb ? '' : '（縦サムネの文言が空なので、サムネは入れていません）'), thumb ? 'ok' : '');
   }catch(e){ usImgStatus('❌ ' + e.message, 'error'); }
   finally{ btn.disabled = false; }
 }
@@ -1314,3 +1330,23 @@ async function usImgZip(btn){
   }catch(e){ usImgStatus('❌ ' + e.message, 'error'); }
   finally{ btn.disabled = false; }
 }
+
+// 米国版のタブをまだ開いていないとき（2026-12-15 すみぽん「そもそも米国版も読み込み必要では？」）：
+// 開いたときに少しして、この端末の米国版の回（対象日）がサーバーで別の版になっていないかだけ確かめ、米国版のボタンに ☁ の印を付ける。
+// 案内（読み込む・このまま続ける）は、米国版のタブを開いたときに出す（usSyncBoot → usSyncCheckRemote）
+async function usSyncPeek(){
+  if(_usReady || (typeof SSG_NOSYNC !== 'undefined' && SSG_NOSYNC)) return;
+  let date = '';
+  try{ const o = JSON.parse(localStorage.getItem(US_STATE_KEY) || 'null'); date = (o && o.data && o.data.targetDate) || ''; }catch(e){}
+  if(!date) return;
+  try{
+    const r = await (await fetch('/api/us-state', { cache: 'no-store' })).json();
+    if(!r.ok || _usReady) return;
+    const same = (r.days || []).find(d => d.date === date); if(!same) return;
+    const sync = usSyncGet();
+    if(same.rev === (sync.date === date ? (sync.rev || 0) : 0)) return;
+    const btn = document.getElementById('tabBtnUs');
+    if(btn && !btn.querySelector('.sync-mark')) btn.insertAdjacentHTML('beforeend', '<span class="sync-mark" title="米国版：サーバー保存にこの端末と違う版があります（米国版のタブを開くと案内が出ます）" style="margin-left:3px;">☁</span>');
+  }catch(e){}
+}
+setTimeout(() => { usSyncPeek(); }, 6000);
