@@ -1191,7 +1191,7 @@ async function usSyncBoot(){
 // ・1枚目は縦サムネ（③動画の縦サムネの文言。左上に丸いラベル、右上に日付、下は「スワイプで詳細をみる」）
 // ・そのあとに③動画のデータから、動画に入る場面（表紙は除く。動画の設定で外した場面も除く）を、描き終わった状態の画像（1080×1440）にする。
 //   決算一覧が2ページのときは、1ページずつ別の画像にする
-// ・投稿文は場面ごとの台本（③で手で直した場面はその文）に見出しを付けてつなぐ（AI は使わない）。ハッシュタグは X投稿文の最後の行
+// ・投稿文は場面ごとの台本（③で手で直した場面はその文）に見出しを付けてつなぐ（AI は使わない）。ハッシュタグは取り上げた銘柄で5つまで
 let usImgOut = null;   // { date, files:[{name,blob,url,title}], caption, ttTitle }
 const US_IMG_HEAD = { cover: '', index: '📊 米国主要株価指数', usOthers: '📈 その他の株価指数', usAssets: '💱 為替・国債・コモディティ', news: '📰 市場のニュース', usStocks: '🔎 個別株ニュース', usEarnings1: '📑 決算', summary: '📝 まとめ' };
 function usImgStatus(msg, cls){ usStatus('usImgStatus', msg, cls); }
@@ -1240,8 +1240,9 @@ function usImgCaption(data, saved, ids){
   // ハッシュタグ：X投稿文の最後の行（# で始まる）。無ければ定型＋⚙設定のハッシュタグ
   const last = String(US.snsX || '').trim().split('\n').pop() || '';
   const base = last.trim().startsWith('#') ? last.trim() : usFixedTags('#米国株 #NYダウ #ナスダック #SP500 #株式投資');
-  // 取り上げた銘柄（個別株・決算一覧。画像に入れた場面の分）を前に並べる（2026-12-15 すみぽん「ハッシュタグに銘柄名がほしい。取り上げた銘柄を羅列」）
-  const tags = usImgStockTags(data, ids).concat(base.split(/\s+/).filter(Boolean)).filter((t, i, a) => a.indexOf(t) === i).join(' ');
+  // 取り上げた銘柄（個別株・決算一覧。画像に入れた場面の分）を先に並べ、全部で5つまで（2026-12-15 すみぽん「銘柄名がほしい」「上限5。超えた分は書かない」）。
+  // 銘柄が5つに足りないときだけ、X投稿文の最後の行のタグ（無ければ定型）で埋める（index.html の snsImgTags5）
+  const tags = snsImgTags5(usImgStockTags(data, ids), base.split(/\s+/).filter(t => t.startsWith('#')), '');
   const half = typeof ssgHalfWidth === 'function' ? ssgHalfWidth : (x => x);
   const polish = typeof snsImgPolish === 'function' ? snsImgPolish : half;
   return usUnent(polish(L.join('\n'))) + '\n\n' + half(tags);

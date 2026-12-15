@@ -5419,7 +5419,7 @@ function snsImgCaption(d, ids){
   if(on('rise') && (d.rise||[])[0]) L.push(`・値上がり率1位：${d.rise[0].name}（${wkPct(d.rise[0].pct)}）`);
   if(on('fall') && (d.fall||[])[0]) L.push(`・値下がり率1位：${d.fall[0].name}（${wkPct(d.fall[0].pct)}）`);
   if(on('trading') && (d.trading||[])[0]){ const x=d.trading[0]; L.push(`・売買代金1位：${x.name}${x.amount!=null?`（${wkOkuText(x.amount)}）`:''}`); }
-  // ハッシュタグ：画像に入れた場面で取り上げた銘柄を全部（各ランキングの1位から順に。2026-12-15 すみぽん「取り上げた銘柄を羅列」。前は5つまで）＋定型のタグ＋⚙設定の固定ハッシュタグ
+  // ハッシュタグ：画像に入れた場面で取り上げた銘柄（各ランキングの1位から順に）。全部で5つまで（snsImgTags5。2026-12-15 すみぽん「上限5。超えた分は書かない」）
   const lists=[on('rise')&&d.rise, on('fall')&&d.fall, on('trading')&&d.trading, on('contrib')&&d.contrib&&d.contrib.plus, on('contrib')&&d.contrib&&d.contrib.minus].filter(Boolean).map(l=>l.slice(0,5));   // 画像に出るのは各5銘柄まで
   const seen=new Set(), tags=[];
   const maxLen=Math.max(0, ...lists.map(l=>l.length));
@@ -5430,9 +5430,17 @@ function snsImgCaption(d, ids){
     ...(d.headline?[d.headline]:[]), '',
     ...(sm.feature?[sm.feature, '']:[]),
     ...(L.length?['📍今日のデータ', ...L, '']:[]),
-    tags.concat(['#日経平均','#日本株','#株式投資','#東京株式市場']).join(' '),
+    snsImgTags5(tags, ['#日経平均','#日本株','#株式投資','#東京株式市場'], (document.getElementById('autoFixedHashtags')||{}).value),
   ].join('\n');
-  return autoAppendFixedHashtags(snsShortHoldings(body));   // 「ホールディングス」は X 投稿文と同じく省く
+  return snsShortHoldings(body);   // 「ホールディングス」は X 投稿文と同じく省く
+}
+// 画像投稿のハッシュタグ（東証版・米国版）：全部で5つまで（2026-12-15 すみぽん「上限5。5を超えた分は書かない」）。
+// 取り上げた銘柄を先に並べ、銘柄が5つに足りないときだけ、残りを汎用のタグ（定型・⚙設定の固定ハッシュタグ）で埋める
+const SNS_IMG_TAG_MAX = 5;
+function snsImgTags5(stockTags, generic, fixedRaw){
+  const fixed=String(fixedRaw||'').trim().split(/[\s　]+/).filter(Boolean).map(t=>t.startsWith('#')?t:'#'+t);
+  const all=[...(stockTags||[]), ...(generic||[]), ...fixed].filter(t=>t && t.length>1);
+  return all.filter((t,i)=>all.indexOf(t)===i).slice(0, SNS_IMG_TAG_MAX).join(' ');
 }
 // 1枚目のサムネ（③動画の縦サムネの文言で、3:4・1080×1440。左上に「画像で東証振り返り」の丸いラベル、右上に日付、下は「スワイプで詳細をみる」。2026-12-14 すみぽん）
 async function snsImgThumb(date, key){
