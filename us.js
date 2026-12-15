@@ -1190,12 +1190,12 @@ async function usSyncBoot(){
 // ・大きさは 4:5（1080×1350。初期値）か 3:4（1080×1440）。東証版と同じ選択（index.html の snsImgRatio）
 // ・1枚目は縦サムネ（③動画の縦サムネの文言。左上に丸いラベル、右上に日付、下は「スワイプで詳細をみる」）
 // ・そのあとに③動画のデータから、動画に入る場面（表紙は除く。動画の設定で外した場面も除く）を、描き終わった状態の画像（1080×1440）にする。
-//   決算一覧が2ページのときは、1ページずつ別の画像にする
+//   決算一覧が2ページのときは、1ページずつ別の画像にする。個別株ニュースと決算一覧が1枚に収まる量なら1枚にまとめる
 // ・投稿文は場面ごとの台本（③で手で直した場面はその文）に見出しを付けてつなぐ（AI は使わない）。ハッシュタグは取り上げた銘柄で5つまで
 let usImgOut = null;   // { date, files:[{name,blob,url,title}], caption, ttTitle }
 const US_IMG_HEAD = { cover: '', index: '📊 米国主要株価指数', usOthers: '📈 その他の株価指数', usAssets: '💱 為替・国債・コモディティ', news: '📰 市場のニュース', usStocks: '🔎 個別株ニュース', usEarnings1: '📑 決算', summary: '📝 まとめ' };
 function usImgStatus(msg, cls){ usStatus('usImgStatus', msg, cls); }
-function usImgScenes(KV, saved, data){
+function usImgScenes(KV, saved, data, height){
   const st = KV.tse.ensureSettings(saved.settings || null, 'us'), u = data.us || {};
   const has = {
     index: () => (data.charts || []).length + (data.others || []).length > 0,
@@ -1212,6 +1212,13 @@ function usImgScenes(KV, saved, data){
       const pages = (u.earnings || []).filter(p => (p || []).length);
       pages.forEach((p, i) => out.push({ id: s.id, title: s.title + (pages.length > 1 ? `（${i + 1}/${pages.length}）` : ''), data: Object.assign({}, data, { us: Object.assign({}, u, { earnings: [p] }) }) }));
     } else out.push({ id: s.id, title: s.title, data });
+  }
+  // 個別株ニュースと決算一覧が1枚に収まる量なら、1枚にまとめる（2026-12-15 すみぽん。画像投稿だけ。動画は別の場面のまま）。
+  // 収まるかは部品が決める（KessanViz.tse.usComboFits。決算が2ページのときはまとめない）
+  const iS = out.findIndex(x => x.id === 'usStocks'), iE = out.findIndex(x => x.id === 'usEarnings1');
+  if(iS >= 0 && iE >= 0 && out.filter(x => x.id === 'usEarnings1').length === 1 && KV.tse.usComboFits && KV.tse.usComboFits(data, { height })){
+    out[iS] = { id: 'usStocks', title: '個別株・決算', data, spec: { kind: 'usCombo', data, title: '個別株・決算' } };
+    out.splice(iE, 1);
   }
   return out;
 }
@@ -1267,13 +1274,13 @@ async function usImgMake(btn){
     usImgStatus('動画の部品を読み込んでいます…');
     const KV = await vidLoadLib();
     const data = usSummaryFallback(Object.assign({}, saved.data, { thumbnail: null, thumbnail_portrait: null }));
-    const scenes = usImgScenes(KV, saved, data);
+    const key = typeof snsImgRatio === 'function' ? snsImgRatio() : '34', sz = VTHUMB_SIZES[key];   // 4:5（初期値）か 3:4。東証版の画像投稿と同じ選択
+    const scenes = usImgScenes(KV, saved, data, sz.h);
     if(!scenes.length){ usImgStatus('画像にできる場面がありません', 'error'); return; }
     usImgStatus('サムネを作っています…');
     const run = typeof vidQueue === 'function' ? vidQueue : (fn => fn());
-    const key = typeof snsImgRatio === 'function' ? snsImgRatio() : '34', sz = VTHUMB_SIZES[key];   // 4:5（初期値）か 3:4。東証版の画像投稿と同じ選択
     const thumb = await run(() => usImgThumb(data.date, key));   // renderTarget を動画のサムネ作りと同時に使わない
-    const blobs = await KV.tse.stills(scenes.map(s => ({ kind: 'scene', scene: s.id, data: s.data })), { width: sz.w, height: sz.h, onProgress: (n, all) => usImgStatus(`画像を作っています… ${n}/${all}`) });
+    const blobs = await KV.tse.stills(scenes.map(s => s.spec || ({ kind: 'scene', scene: s.id, data: s.data })), { width: sz.w, height: sz.h, onProgress: (n, all) => usImgStatus(`画像を作っています… ${n}/${all}`) });
     const list = scenes.map((s, i) => ({ title: s.title, blob: blobs[i] }));
     if(thumb) list.unshift({ title: 'サムネ', blob: thumb });
     if(usImgOut) usImgOut.files.forEach(f => URL.revokeObjectURL(f.url));
