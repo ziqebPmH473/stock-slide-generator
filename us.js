@@ -71,6 +71,7 @@ function usStep(k){
   document.querySelectorAll('#usPills .astep-pill').forEach(p => p.classList.toggle('active', p.dataset.k === k));
   window.scrollTo(0, 0);
   if(k === 'v') usRenderVideo();
+  if(k === 's' && typeof ssgDotTimer !== 'undefined' && ssgDotTimer) ssgDotRefresh();
   // ③動画・④SNS（書き出しのボタンは部品が置く）を開いたら、前に作った動画のデータがあれば読み込む（AI・読み上げは呼ばない）
   if((k === 'v' || k === 'n') && typeof usVidOpen === 'function'){ try{ usVidOpen(); }catch(e){ console.warn(e); } }
   usPersist();

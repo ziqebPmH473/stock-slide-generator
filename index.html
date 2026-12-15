@@ -343,6 +343,11 @@ body.mode-full #vThumbBtn { display:none; }
 #tabAuto .card > p { font-size:11px; margin-bottom:6px; line-height:1.5; }
 #tabAuto .set-sec { border-top:1px solid var(--border); margin-top:10px; padding-top:8px; font-size:12px; }
 #tabAuto .set-h { font-size:12px; color:var(--text); }
+/* ⚙設定の dot の作業状況（管理者だけ） */
+.ssg-dotbox { font-size:12px; border:1px solid var(--border); border-radius:6px; padding:8px 10px; margin:0 0 10px; line-height:1.6; }
+.ssg-dotbox table { border-collapse:collapse; margin:4px 0; }
+.ssg-dotbox th, .ssg-dotbox td { border:1px solid var(--border); padding:2px 6px; text-align:left; font-size:12px; }
+.ssg-dotbox .dw { color:#e0a030; }
 #tabAuto .set-note { font-size:12px; color:var(--muted); margin:4px 0 0; line-height:1.5; }
 #tabAuto .set-st { font-size:12px; color:var(--muted); }
 #tabAuto .btn { width:auto; display:inline-block; padding:7px 16px; font-size:13px; margin-bottom:0; }
@@ -644,6 +649,8 @@ Appier G|4180|818|+96|+13.30%
   </div>
   <div class="card">
     <h2>⚙ 設定</h2>
+    <!-- dot（ChatGPT）の作業状況（管理者にだけ出す。2026-12-15 すみぽん「設定タブからわかるように」。中身は /api/admin?bot=1） -->
+    <div class="admin-only ssg-dotbox" data-m="jp" style="display:none;"></div>
     <!-- 設定タブ：見出し・文字は 12px にそろえ、説明は1行だけ（2026-12-03 すみぽん「説明が多い・文字の大きさがばらばら」） -->
     <div class="set-sec" style="border-top:none;padding-top:0;margin-top:0;">
       <div class="auto-row"><strong class="set-h">テキストモデル</strong>
@@ -1162,6 +1169,7 @@ Appier G|4180|818|+96|+13.30%
 
   <div class="card us-step" data-step="s">
     <h2>⚙ 設定（米国版）</h2>
+    <div class="admin-only ssg-dotbox" data-m="us" style="display:none;"></div>
     <div class="auto-row"><strong>必ず載せる銘柄</strong><input id="usSet_must" type="text" onchange="usSaveSettings()" style="flex:1;min-width:220px;" placeholder="AAPL MSFT …（スペース区切り）"></div>
     <p>決算一覧に、値動きが小さい日でも必ず載せるティッカー（初期値は Mag7）。その日に決算を出していなければ載りません。変えたら①の「データ取得」を押し直してください。</p>
     <div class="auto-row"><strong>決算一覧に載せる銘柄</strong>
@@ -2683,7 +2691,7 @@ function autoStep(k){
   // ④SNS の書き出しボタンも動画の部品が置くので、④を先に開いたときも読み込む（AI・読み上げは呼ばない）
   if(k==='n' && typeof vidHandle!=='undefined' && !vidHandle){ try{ vidOpen(); }catch(e){ console.warn(e); } }
   if(k==='v'){ try{ vidOpen(); }catch(e){ console.warn(e); } try{ vidScriptEarlyRender(); }catch(e){} try{ vThumbSyncFromThumb(false); vThumbBandsChanged(); renderHThumbPreview(); }catch(e){} }
-  if(k==='s'){ try{ ssgBgmRender(); }catch(e){ console.warn(e); } }
+  if(k==='s'){ try{ ssgBgmRender(); }catch(e){ console.warn(e); } if(ssgDotTimer) ssgDotRefresh(); }
   // ④SNS を開いたら、⑤出力と同じくサムネ文言を縦型サムネへ流し込む
   // 工程切替でプレビュー領域が可視になった直後に、実幅で再描画する
   // （非表示中は clientWidth=0 で幅を過大評価し、初回1列4枚縦積み→2列にズレるのを防ぐ）
@@ -4841,11 +4849,44 @@ function ssgAclPaint(){
 async function ssgAclRefresh(){
   try{
     const d = await (await fetch('/api/admin?me=1', { cache: 'no-store' })).json();
-    if(d && d.admin) document.querySelectorAll('.admin-only').forEach(el => { el.style.display = ''; });
+    if(d && d.admin){ document.querySelectorAll('.admin-only').forEach(el => { el.style.display = ''; }); if(!ssgDotTimer) ssgDotKick(); }
     ssgAcl = (d && d.limits) || null;
   }catch(e){}
   ssgAclPaint();
 }
+// ==================== ⚙設定の dot（ChatGPT）の作業状況（管理者だけ。2026-12-15 すみぽん「設定タブからわかるように」）====================
+// /api/admin?bot=1 を読み、その版のいちばん新しい日の「最後の操作・書き戻し待ち・組ごとの回数・直近の経緯」を出す。くわしくは管理画面
+let ssgDotTimer = null;
+async function ssgDotRefresh(){
+  const boxes = document.querySelectorAll('.ssg-dotbox'); if(!boxes.length) return;
+  const esc = t => String(t==null?'':t).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+  const tm = iso => { if(!iso) return ''; const t = new Date(new Date(iso).getTime() + 9*3600e3).toISOString(); return t.slice(5,10).replace('-','/') + ' ' + t.slice(11,16); };
+  let d; try{ d = await (await fetch('/api/admin?bot=1', { cache:'no-store' })).json(); }catch(e){ d = { ok:false, error:'つながりませんでした' }; }
+  const head = '<div class="auto-row"><strong class="set-h">🤖 dot（ChatGPT）の作業状況</strong><button class="btn-mini" onclick="ssgDotRefresh()" title="読み直す">↻</button><a class="btn-mini" href="/admin" target="_blank" rel="noopener" style="text-decoration:none;">くわしく（管理画面）</a></div>';
+  for(const box of boxes){
+    if(!d || !d.ok){ box.innerHTML = head + `<div style="color:var(--muted)">読めませんでした：${esc((d&&d.error)||'')}</div>`; continue; }
+    const m = box.dataset.m, side = d[m] || {}, G = d.groups || {}, x = (side.days||[])[0];
+    if(!x || !x.flow){ box.innerHTML = head + '<div style="color:var(--muted)">（dot の保存はまだありません）</div>'; continue; }
+    const f = x.flow, L = f.last;
+    const isToday = x.date === side.today;
+    let h = head + `<div>${esc(x.date.slice(5).replace('-','/'))}${isToday ? '（今日）' : `<span class="dw">（${side.today ? esc(side.today.slice(5).replace('-','/'))+'の' : '今日の'}作業はまだ）</span>`}</div>`;
+    h += L ? `<div>最後：<b>${tm(L.at)}　${esc(L.button)}</b>${L.group ? '（'+esc(G[L.group]||L.group)+'）' : ''}</div>` : '<div>最後：（まだ何もしていません）</div>';
+    h += f.awaiting ? `<div class="dw">いま：「${esc(f.awaiting)}」${f.awaitingGroup ? '（'+esc(G[f.awaitingGroup]||f.awaitingGroup)+'）' : ''}の書き戻し待ち</div>` : '<div>いま：書き戻し待ちなし</div>';
+    if(f.finished) h += `<div>完了：${tm(f.finished.at)}</div>`;
+    const yes = v => v ? '済' : '<span style="color:var(--muted)">まだ</span>';
+    if(m === 'jp'){
+      h += '<table><tr><th>組</th><th>CK</th><th>FCCK</th><th>修正</th><th>FC</th></tr>' + Object.keys(G).map(g => { const c = (f.counts||{})[g]||{}; return `<tr><td>${esc(G[g])}</td><td>${c.ck||0}</td><td>${c.fcck||0}</td><td>${c.fix||0}</td><td>${yes((f.done||{})[g])}</td></tr>`; }).join('') + '</table>';
+    }else{
+      const c = f.counts || {};
+      h += `<table><tr><th>CK</th><th>FCCK</th><th>修正</th><th>FC</th></tr><tr><td>${c.ck||0}</td><td>${c.fcck||0}</td><td>${c.fix||0}</td><td>${yes(f.fcDone)}</td></tr></table>`;
+    }
+    const log = (x.log||[]).slice(-8).reverse();
+    if(log.length) h += `<details><summary style="cursor:pointer">直近の経緯（全${(x.log||[]).length}件のうち新しい${log.length}件）</summary>` + log.map(s => `<div>${tm(s.at)}　${esc(s.button)}${s.group ? '（'+esc(G[s.group]||s.group)+'）' : ''}${s.noIssues===true?'・指摘なし':s.noIssues===false?'・<span class="dw">指摘あり</span>':''}</div>`).join('') + '</details>';
+    box.innerHTML = h;
+  }
+}
+// ⚙設定を開いているあいだは1分ごとに読み直す（管理者のときだけ）
+function ssgDotKick(){ clearInterval(ssgDotTimer); ssgDotRefresh(); ssgDotTimer = setInterval(() => { const b = [...document.querySelectorAll('.ssg-dotbox')].some(el => el.offsetParent); if(b && !document.hidden) ssgDotRefresh(); }, 60000); }
 // /api を呼び終えたあと（先頭の仕組みから呼ばれる）。続けて何度も呼ばれるので、少し待ってまとめて取り直す
 window.ssgAclKick = function(){ clearTimeout(ssgAclTimer); ssgAclTimer = setTimeout(ssgAclRefresh, 1500); };
 // 押せなくする（ほかのクリックの処理より先に止める）
