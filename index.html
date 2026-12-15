@@ -4869,7 +4869,9 @@ async function ssgDotRefresh(){
     if(!x || !x.flow){ box.innerHTML = head + '<div style="color:var(--muted)">（dot の保存はまだありません）</div>'; continue; }
     const f = x.flow, L = f.last;
     const isToday = x.date === side.today;
-    let h = head + `<div>${esc(x.date.slice(5).replace('-','/'))}${isToday ? '（今日）' : `<span class="dw">（${side.today ? esc(side.today.slice(5).replace('-','/'))+'の' : '今日の'}作業はまだ）</span>`}</div>`;
+    // 読み込む：下のサーバー保存の一覧の dot の「読み込む」と同じ（2026-12-15 すみぽん「上に状況出てるなら、そこに読込ボタンも」）
+    const load = m === 'jp' ? `ssgSyncOpenDay('${esc(x.date)}','${esc(d.owner)}')` : `usSyncOpenBtn('${esc(x.date)}','${esc(d.owner)}')`;
+    let h = head + `<div class="auto-row" style="gap:8px;">${esc(x.date.slice(5).replace('-','/'))}${isToday ? '（今日）' : `<span class="dw">（${side.today ? esc(side.today.slice(5).replace('-','/'))+'の' : '今日の'}作業はまだ）</span>`}　保存 ${tm(x.updatedAt)}<button class="btn-mini" onclick="${load}">読み込む</button></div>`;
     h += L ? `<div>最後：<b>${tm(L.at)}　${esc(L.button)}</b>${L.group ? '（'+esc(G[L.group]||L.group)+'）' : ''}</div>` : '<div>最後：（まだ何もしていません）</div>';
     h += f.awaiting ? `<div class="dw">いま：「${esc(f.awaiting)}」${f.awaitingGroup ? '（'+esc(G[f.awaitingGroup]||f.awaitingGroup)+'）' : ''}の書き戻し待ち</div>` : '<div>いま：書き戻し待ちなし</div>';
     if(f.finished) h += `<div>完了：${tm(f.finished.at)}</div>`;
