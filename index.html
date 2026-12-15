@@ -4856,7 +4856,7 @@ async function ssgAclRefresh(){
 }
 // ==================== ⚙設定の dot（ChatGPT）の作業状況（管理者だけ。2026-12-15 すみぽん「設定タブからわかるように」）====================
 // /api/admin?bot=1 を読み、その版のいちばん新しい日の「最後の操作・書き戻し待ち・組ごとの回数・直近の経緯」を出す。くわしくは管理画面
-let ssgDotTimer = null;
+var ssgDotTimer = null;  // var：読み込みの途中で ⚙設定を開き直す（autoStep('s')）ときに、ここより前から呼ばれても落ちないように
 async function ssgDotRefresh(){
   const boxes = document.querySelectorAll('.ssg-dotbox'); if(!boxes.length) return;
   const esc = t => String(t==null?'':t).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
