@@ -44,6 +44,25 @@
 })();
 </script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+<script>
+/* html2canvas はページ全体を写してから画像にする。そのとき、拡張機能がページに足した部品（Shadow DOM の中の <style>）が
+   ページ全体に効く形で写り、拡張の「* { font-family: Segoe UI… }」で字が別のフォントになる
+   （SNSかんたん投稿の投稿ボタン #qp-host。29ef320 の字が細くなった件も同じ原因。2026-12-15）。
+   画像にする範囲の外にある Shadow DOM の部品は写さない（kessan-tool と同じ） */
+(function () {
+  var orig = window.html2canvas;
+  if (!orig) return;
+  window.html2canvas = function (el, opts) {
+    opts = Object.assign({}, opts || {});
+    var ign = opts.ignoreElements;
+    opts.ignoreElements = function (n) {
+      if (n && n.shadowRoot && el && el !== n && !el.contains(n) && !n.contains(el)) return true;
+      return ign ? ign(n) : false;
+    };
+    return orig(el, opts);
+  };
+})();
+</script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/lamejs/1.2.1/lame.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
