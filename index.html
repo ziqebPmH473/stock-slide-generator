@@ -2691,7 +2691,7 @@ function autoStep(k){
   // ④SNS の書き出しボタンも動画の部品が置くので、④を先に開いたときも読み込む（AI・読み上げは呼ばない）
   if(k==='n' && typeof vidHandle!=='undefined' && !vidHandle){ try{ vidOpen(); }catch(e){ console.warn(e); } }
   if(k==='v'){ try{ vidOpen(); }catch(e){ console.warn(e); } try{ vidScriptEarlyRender(); }catch(e){} try{ vThumbSyncFromThumb(false); vThumbBandsChanged(); renderHThumbPreview(); }catch(e){} }
-  if(k==='s'){ try{ ssgBgmRender(); }catch(e){ console.warn(e); } if(ssgDotTimer) ssgDotRefresh(); }
+  if(k==='s'){ try{ ssgBgmRender(); }catch(e){ console.warn(e); } if(ssgDotTimer) ssgDotRefresh(); else ssgAclRefresh(); }
   // ④SNS を開いたら、⑤出力と同じくサムネ文言を縦型サムネへ流し込む
   // 工程切替でプレビュー領域が可視になった直後に、実幅で再描画する
   // （非表示中は clientWidth=0 で幅を過大評価し、初回1列4枚縦積み→2列にズレるのを防ぐ）
@@ -4851,7 +4851,7 @@ async function ssgAclRefresh(){
     const d = await (await fetch('/api/admin?me=1', { cache: 'no-store' })).json();
     if(d && d.admin){ document.querySelectorAll('.admin-only').forEach(el => { el.style.display = ''; }); if(!ssgDotTimer) ssgDotKick(); }
     ssgAcl = (d && d.limits) || null;
-  }catch(e){}
+  }catch(e){ setTimeout(ssgAclRefresh, 10000); }  // 読めなかったら（デプロイの直後など）10秒後に聞き直す
   ssgAclPaint();
 }
 // ==================== ⚙設定の dot（ChatGPT）の作業状況（管理者だけ。2026-12-15 すみぽん「設定タブからわかるように」）====================
