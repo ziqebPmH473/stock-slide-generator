@@ -2604,6 +2604,7 @@ function switchTab(name){
   document.getElementById('tabBtnFull').classList.toggle('active', full);
   if(!isManual){ autoInitSteps(); let k=window.__autoStepK||'1'; if(!full && k==='v') k='1'; autoStep(k); }
   syncBannerPlace('ssgSyncNotice');   // 東証版の読み込みの案内は、開いた東証版のタブ（手動版・自動版）の中へ
+  if(typeof ssgSyncDeferred!=='undefined' && ssgSyncDeferred){ ssgSyncDeferred=false; setTimeout(()=>ssgSyncTick(), 300); }   // ほかのタブで待たせた保存の確認を、ここで聞く
 }
 
 // ==================== AI用タブ（2026-11-14）====================
@@ -4258,6 +4259,15 @@ function ssgSyncAmount(c){
   for(const [name, rows] of Object.entries(c.idb||{})) if(name!=='ssg-bgm') n+=(rows||[]).length;
   return n;
 }
+// 東証版の保存で聞くこと（日が違う・別の端末が新しく保存した など）は、東証版のタブを開いているときだけ聞く（2026-12-18 すみぽん
+// 「米国株やってるときに、日本株の読み込みの確認が出た」。12/15 は案内（帯）だけをタブの中に移していて、20秒ごとの保存の確認は画面を問わず出ていた）。
+// ほかのタブ（米国版・週間まとめ・AI用）では保存をここで止めて（サーバーも端末もそのまま）、東証版のタブを開いたときに改めて保存して聞く
+function ssgTseTabOpen(){ return ['tabAuto','tabManual'].some(id=>{ const el=document.getElementById(id); return !!(el && el.classList.contains('active')); }); }
+var ssgSyncDeferred=false;
+function ssgSyncAsk(msg){
+  if(!ssgTseTabOpen()){ ssgSyncDeferred=true; const e=new Error('東証版のタブで聞きます'); e.deferred=true; throw e; }
+  return confirm(msg);
+}
 async function ssgSyncPush(force, allowShrink){
   const s=ssgSyncGet(); if(!s.on || !s.day) return;
   const c=await ssgSyncCollect();
@@ -4268,7 +4278,7 @@ async function ssgSyncPush(force, allowShrink){
   // ・基準日の営業日が保存先の日と違う → 黙って保存せず聞く。閉じた・キャンセルなら保存を止める（AI のブラウザは確認を自動で閉じるため）
   const nd=c.baseDate ? ssgEffDayOf(c.baseDate) : '';
   if(nd && nd!==s.day && !ssgSyncBaseOverride){
-    if(confirm(`サーバー保存の日（${s.day}）と、いまの基準日の回（${nd}）が違います。\nOK：${nd} の作業として保存する（${s.day} の保存はそのまま）\nキャンセル：保存しない（${s.day} を上書きしないよう、サーバー保存を止めます）`)){
+    if(ssgSyncAsk(`サーバー保存の日（${s.day}）と、いまの基準日の回（${nd}）が違います。\nOK：${nd} の作業として保存する（${s.day} の保存はそのまま）\nキャンセル：保存しない（${s.day} を上書きしないよう、サーバー保存を止めます）`)){
       ssgSyncSet(Object.assign(s, { day:nd, rev:0, parts:[], force:false, on:true })); ssgSyncPending=true; return;
     }
     ssgSyncOff=`保存先（${s.day}）と基準日の回（${nd}）が違うので止めています`; ssgSyncStatus('☁ '+ssgSyncOff+'。ページを読み込み直すと、また確かめます', 'error'); return;
@@ -4279,7 +4289,7 @@ async function ssgSyncPush(force, allowShrink){
     const dd=autoDataDay(AutoState.sources, AutoState.fetchedAt);
     const ack=`${AutoState.fetchedAt}|${s.day}`;
     if(dd && dd.day!==s.day && s.ddAck!==ack){
-      if(!confirm(`取得したデータは ${dd.day} のデータです（${dd.by==='page'?'ページの表示':'取得した時刻から判定'}）が、サーバー保存の日は ${s.day} です。\nOK：${s.day} の作業として保存する\nキャンセル：保存しない（${s.day} を上書きしないよう、サーバー保存を止めます。データ取得をし直すか、基準日を ${dd.day} にしてください）`)){
+      if(!ssgSyncAsk(`取得したデータは ${dd.day} のデータです（${dd.by==='page'?'ページの表示':'取得した時刻から判定'}）が、サーバー保存の日は ${s.day} です。\nOK：${s.day} の作業として保存する\nキャンセル：保存しない（${s.day} を上書きしないよう、サーバー保存を止めます。データ取得をし直すか、基準日を ${dd.day} にしてください）`)){
         ssgSyncOff=`取得したデータの日（${dd.day}）と保存先（${s.day}）が違うので止めています`; ssgSyncStatus('☁ '+ssgSyncOff+'。データ取得をし直すか、基準日を直してから、ページを読み込み直してください', 'error'); return;
       }
       ssgSyncSet(Object.assign(ssgSyncGet(), { ddAck:ack }));
@@ -4288,7 +4298,7 @@ async function ssgSyncPush(force, allowShrink){
   // ・ページを開いたまま営業日が変わった（週末から開いたままのタブで月曜の作業をするなど）→ 前の日の名前で保存し続けてよいか聞く
   const lastDay=localStorage.getItem(SSG_PREFIX+'lastDate')||'';
   if(lastDay && lastDay!==ssgWorkDay() && s.day<ssgWorkDay()){
-    if(!confirm(`このページは ${lastDay} から開いたままで、営業日が ${ssgWorkDay()} に変わっています。\nいまの内容をサーバーの ${s.day} の作業として保存しますか？\nOK：${s.day} として保存する\nキャンセル：保存しない（ページを読み込み直すと、${ssgWorkDay()} の作業として新しく始まります。${s.day} の保存はそのまま）`)){
+    if(!ssgSyncAsk(`このページは ${lastDay} から開いたままで、営業日が ${ssgWorkDay()} に変わっています。\nいまの内容をサーバーの ${s.day} の作業として保存しますか？\nOK：${s.day} として保存する\nキャンセル：保存しない（ページを読み込み直すと、${ssgWorkDay()} の作業として新しく始まります。${s.day} の保存はそのまま）`)){
       ssgSyncOff=`営業日が変わったので止めています（${s.day} を上書きしないため）`; ssgSyncStatus('☁ '+ssgSyncOff+'。ページを読み込み直してください', 'error'); return;
     }
     localStorage.setItem(SSG_PREFIX+'lastDate', ssgWorkDay());   // 続けると選んだ（読み込み直しても消さない）
@@ -4308,12 +4318,12 @@ async function ssgSyncPush(force, allowShrink){
     // サーバーの作業より中身が大きく減る（空から始めた・読み込み中に操作したなど）。上書きせず、サーバーの作業を残す（2026-11-14）
     // 確認を閉じた・キャンセルしたときは上書きしない（AI が操作するブラウザは確認を自動で閉じることがあるため、安全な側にする）
     ssgSyncStatus(`☁ サーバーの ${s.day} の作業のほうが中身が多いので、上書きしていません`, 'error');
-    if(confirm(`サーバーの ${s.day} の作業（${r.curAmount}項目）より、この端末の内容（${r.newAmount}項目）がかなり少ないので、上書きしていません。\nOK：この端末の内容でサーバーを上書きする（サーバーの作業は消えます）\nキャンセル：上書きしない（サーバーの作業はそのまま。読み込むときは ⚙設定の一覧の「開く」）`)) return ssgSyncPush(true, true);
+    if(ssgSyncAsk(`サーバーの ${s.day} の作業（${r.curAmount}項目）より、この端末の内容（${r.newAmount}項目）がかなり少ないので、上書きしていません。\nOK：この端末の内容でサーバーを上書きする（サーバーの作業は消えます）\nキャンセル：上書きしない（サーバーの作業はそのまま。読み込むときは ⚙設定の一覧の「開く」）`)) return ssgSyncPush(true, true);
     ssgSyncOff='サーバーの作業のほうが中身が多いので、保存を止めています'; ssgSyncStatus(`☁ ${ssgSyncOff}（サーバーの ${s.day} はそのまま。読み込むときは ⚙設定の一覧の「開く」。この端末の内容で上書きするときはページを読み込み直してから保存）`, 'error'); return;
   }
   if(r.status===409){
     // 別の端末が先に保存していた
-    if(confirm(`別の端末で、${s.day} の作業が新しく保存されています（${ssgSyncHm(r.updatedAt)}）。\nOK：そちらの内容に置き換えて読み込み直す\nキャンセル：この端末の内容でサーバーを上書きする`)){ await ssgSyncLoad(s.day); return; }
+    if(ssgSyncAsk(`別の端末で、${s.day} の作業が新しく保存されています（${ssgSyncHm(r.updatedAt)}）。\nOK：そちらの内容に置き換えて読み込み直す\nキャンセル：この端末の内容でサーバーを上書きする`)){ await ssgSyncLoad(s.day); return; }
     return ssgSyncPush(true);
   }
   if(!r.ok) throw new Error(r.error||`HTTP ${r.status}`);
@@ -4323,10 +4333,11 @@ async function ssgSyncPush(force, allowShrink){
 }
 async function ssgSyncTick(force){
   if(!ssgSyncReady || ssgSyncOff) return;
+  if(ssgSyncDeferred && !ssgTseTabOpen()) return;   // 聞くことが残っている：東証版のタブを開くまで送り直さない
   if(ssgSyncBusy){ ssgSyncPending=true; return; }
   ssgSyncBusy=true;
   try{ await ssgSyncPush(force); }
-  catch(e){ ssgSyncStatus('☁ 保存できませんでした：'+e.message, 'error'); }
+  catch(e){ if(e && e.deferred) ssgSyncStatus('☁ 東証版の保存で確かめたいことがあるので、東証版のタブを開いたときに聞きます（それまで保存を待っています）'); else ssgSyncStatus('☁ 保存できませんでした：'+e.message, 'error'); }
   finally{ ssgSyncBusy=false; if(ssgSyncPending){ ssgSyncPending=false; ssgSyncKick(); } }
 }
 function ssgSyncKick(){ clearTimeout(ssgSyncTimer); ssgSyncTimer=setTimeout(()=>ssgSyncTick(), 3000); }
