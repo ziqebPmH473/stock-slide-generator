@@ -464,6 +464,25 @@ const US_SNS_PROMPT = `あなたはYouTube「米国株マーケット振り返�
 ■締めの問い
 （問いかけの1文）`;
 
+// AI の答えに混じる HTML の書き方（&amp; など）を元の字に戻す（2026-12-15 すみぽん「台本に & が入ると amp みたいな邪魔な文字が入る」。
+// AI が「S&P500」「M&A」を「S&amp;P500」と返すことがある。そのまま読み上げ・字幕・投稿文に出ていた。
+// 2026-12-18 画面だけで戻していて、dot（/api/bot）で作った台本・投稿文・レポートに残っていたので、ここに移して両方で使う）
+function usUnent(t){
+  return String(t == null ? '' : t)
+    .replace(/&(?:amp;)+(?=(?:amp|lt|gt|quot|apos|nbsp|#\d+|#x[0-9a-f]+);)/gi, '&')   // &amp;amp; のような二重のものも
+    .replace(/&(lt|gt|quot|apos|nbsp|amp);/gi, (_, k) => ({ lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', amp: '&' })[k.toLowerCase()])
+    .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(+n))
+    .replace(/&#x([0-9a-f]+);/gi, (_, n) => String.fromCodePoint(parseInt(n, 16)));
+}
+// レポート（JSON）は &amp; だけ戻す（&quot; を " にすると JSON が壊れる）
+function usUnentAmp(t){ return String(t == null ? '' : t).replace(/&(?:amp;)+/gi, '&'); }
+// 動画のデータなど、入れ子の中の文字をまとめて戻す（前に作って保存してあるものも直す）
+function usUnentDeep(o){
+  if(typeof o === 'string') return /&(?:amp|lt|gt|quot|apos|nbsp|#\d+|#x[0-9a-f]+);/i.test(o) ? usUnent(o) : o;
+  if(Array.isArray(o)) return o.map(usUnentDeep);
+  if(o && typeof o === 'object'){ const r = {}; for(const [k, v] of Object.entries(o)) r[k] = usUnentDeep(v); return r; }
+  return o;
+}
 function usStripBlank(t){ return typeof autoStripBlankLines === 'function' ? autoStripBlankLines(t) : String(t || '').replace(/\n{2,}/g, '\n').trim(); }
 function usFixedTags(text){
   const raw = String(usSettings().hashtags || '').trim(); if(!raw) return text;
@@ -714,7 +733,7 @@ function usApplyScreen(cur, sc){
   return cur;
 }
 
-const api = { usAssetsNote, usCardWhen, usNyCloseMin, usNyCloseHm, US_DEFAULT_SET, US_TAG_OTHERS, US_TAG_ASSETS, US_SCRIPT_TAGS, US_TAG_ALIAS, US_TAG_RE, US_SCENE_LABEL, US_EARN_PER_PAGE, usFut, usN, usFmt, usPct, usSign, usCls, usRev, usCap, usDateJa, US_W_ICON, usW, US_TIMING, usHourJa, usJa, usNoClass, usWeather, usSaneActual, usEarnRows, usPickedEarn, usEarnMove, usEarnRank, usNewsCandidates, usMaxEarn, usDow, usAddDays, usLocal, usOsakaDay, usNyDay, usFixed, usFetchedJst, usDataText, US_COLLECT_PROMPT, usParseReport, usStockItems, usReportText, usResources, usScriptPrompt, US_SNS_PROMPT, usStripBlank, usFixedTags, usScriptBody, usScriptChars, usScriptSections, usVideoData, US_NAR_MAP, US_READINGS, usReading, usNarration, usOrderByMention, usTseData, US_SCREEN_PROMPT, usSummaryFallback, usCollectPrompt, usFactCheckPrompt, usSnsFromAnswer, usScreenResources, usParseScreenText, usVidNext, usApplyScreen };
+const api = { usAssetsNote, usCardWhen, usNyCloseMin, usNyCloseHm, US_DEFAULT_SET, US_TAG_OTHERS, US_TAG_ASSETS, US_SCRIPT_TAGS, US_TAG_ALIAS, US_TAG_RE, US_SCENE_LABEL, US_EARN_PER_PAGE, usFut, usN, usFmt, usPct, usSign, usCls, usRev, usCap, usDateJa, US_W_ICON, usW, US_TIMING, usHourJa, usJa, usNoClass, usWeather, usSaneActual, usEarnRows, usPickedEarn, usEarnMove, usEarnRank, usNewsCandidates, usMaxEarn, usDow, usAddDays, usLocal, usOsakaDay, usNyDay, usFixed, usFetchedJst, usDataText, US_COLLECT_PROMPT, usParseReport, usStockItems, usReportText, usResources, usScriptPrompt, US_SNS_PROMPT, usStripBlank, usFixedTags, usScriptBody, usScriptChars, usScriptSections, usVideoData, US_NAR_MAP, US_READINGS, usReading, usNarration, usOrderByMention, usTseData, US_SCREEN_PROMPT, usSummaryFallback, usCollectPrompt, usFactCheckPrompt, usSnsFromAnswer, usScreenResources, usParseScreenText, usVidNext, usApplyScreen, usUnent, usUnentAmp, usUnentDeep };
 const out = {};
 for(const [k, v] of Object.entries(api)) out[k] = typeof v === 'function' ? function(){ US = E.state(); US_NAMES = E.names() || {}; return v.apply(this, arguments); } : v;
 return out;

@@ -12,7 +12,7 @@ const US_STATE_KEY = 'ssgus_state';
 const US_SET_KEY = 'ssgus_settings';
 // 画面と dot で同じもの（数字の表し方・候補の選び方・プロンプト・動画のデータの組み立て）は assets/us-core.js（2026-12-12）
 const USC = UsCore.make({ state: () => US, settings: () => usSettings(), names: () => US_NAMES, dict: () => window.MEIGARA_DICT, core: globalThis });
-const { US_DEFAULT_SET, US_TAG_OTHERS, US_TAG_ASSETS, US_SCRIPT_TAGS, US_TAG_ALIAS, US_TAG_RE, US_SCENE_LABEL, US_EARN_PER_PAGE, usFut, usN, usFmt, usPct, usSign, usCls, usRev, usCap, usDateJa, US_W_ICON, usW, US_TIMING, usHourJa, usJa, usNoClass, usWeather, usSaneActual, usEarnRows, usPickedEarn, usEarnMove, usEarnRank, usNewsCandidates, usMaxEarn, usDow, usAddDays, usLocal, usOsakaDay, usNyDay, usFixed, usFetchedJst, usDataText, US_COLLECT_PROMPT, usParseReport, usStockItems, usReportText, usResources, usScriptPrompt, US_SNS_PROMPT, usStripBlank, usFixedTags, usScriptBody, usScriptChars, usScriptSections, usVideoData, US_NAR_MAP, US_READINGS, usReading, usNarration, usOrderByMention, usTseData, US_SCREEN_PROMPT, usSummaryFallback, usCollectPrompt, usFactCheckPrompt, usSnsFromAnswer, usScreenResources, usParseScreenText, usVidNext, usApplyScreen, usNyCloseMin } = USC;
+const { US_DEFAULT_SET, US_TAG_OTHERS, US_TAG_ASSETS, US_SCRIPT_TAGS, US_TAG_ALIAS, US_TAG_RE, US_SCENE_LABEL, US_EARN_PER_PAGE, usFut, usN, usFmt, usPct, usSign, usCls, usRev, usCap, usDateJa, US_W_ICON, usW, US_TIMING, usHourJa, usJa, usNoClass, usWeather, usSaneActual, usEarnRows, usPickedEarn, usEarnMove, usEarnRank, usNewsCandidates, usMaxEarn, usDow, usAddDays, usLocal, usOsakaDay, usNyDay, usFixed, usFetchedJst, usDataText, US_COLLECT_PROMPT, usParseReport, usStockItems, usReportText, usResources, usScriptPrompt, US_SNS_PROMPT, usStripBlank, usFixedTags, usScriptBody, usScriptChars, usScriptSections, usVideoData, US_NAR_MAP, US_READINGS, usReading, usNarration, usOrderByMention, usTseData, US_SCREEN_PROMPT, usSummaryFallback, usCollectPrompt, usFactCheckPrompt, usSnsFromAnswer, usScreenResources, usParseScreenText, usVidNext, usApplyScreen, usNyCloseMin, usUnent, usUnentAmp, usUnentDeep } = USC;
 let US = { data: null, report: '', parsed: null, script: '', snsThumb: '', snsX: '', step: '1' };
 
 // ---------- 保存 ----------
@@ -56,6 +56,7 @@ function usRestore(){
   // dot の保存を読み込んだとき：dot が取った日本語の社名を、この端末の社名の控えにも入れる（2026-12-12）
   if(US.names && typeof US.names === 'object'){ Object.assign(US_NAMES, US.names); delete US.names; try{ localStorage.setItem(US_NAMES_KEY, JSON.stringify(US_NAMES)); }catch(e){} }
   for(const k of ['script', 'snsThumb', 'snsX']) if(/&(?:amp|lt|gt|quot|#\d+);/i.test(US[k] || '')) US[k] = usUnent(US[k]);   // 前に作った台本に入った &amp; も戻す
+  if(/&amp;/i.test(US.report || '')) US.report = usUnentAmp(US.report);   // dot で貼ったレポートに入った &amp; も戻す（2026-12-18）
   US.parsed = US.report ? usParseReport(US.report) : null;
 }
 function usReset(){
@@ -420,7 +421,7 @@ function usCopyCollect(btn){ const t = usCollectPromptText(); if(t){ autoClip(t,
 
 function usReportChanged(){
   if(!usGuardField('usReport', 'レポートを変える', US.report || '')) return;
-  US.report = ((document.getElementById('usReport') || {}).value || '').replace(/&amp;/g, '&');   // 貼った回答の &amp; も戻す（JSON なので &quot; などは触らない）
+  US.report = ((document.getElementById('usReport') || {}).value || '').replace(/&(?:amp;)+/gi, '&');   // 貼った回答の &amp; も戻す（JSON なので &quot; などは触らない）
   US.parsed = US.report.trim() ? usParseReport(US.report) : null;
   usPersist(); usRenderReport(); usRenderEarnings();
 }
@@ -494,15 +495,6 @@ function usCopyFactCheck(btn){
   autoClip(usFactCheckPrompt((document.getElementById('usReport') || {}).value || ''), btn);   // assets/us-core.js
 }
 
-// AI の答えに混じる HTML の書き方（&amp; など）を元の字に戻す（2026-12-15 すみぽん「台本に & が入ると amp みたいな邪魔な文字が入る」。
-// AI が「S&P500」「M&A」を「S&amp;P500」と返すことがある。そのまま読み上げ・字幕・投稿文に出ていた）
-function usUnent(t){
-  return String(t == null ? '' : t)
-    .replace(/&(?:amp;)+(?=(?:amp|lt|gt|quot|apos|nbsp|#\d+|#x[0-9a-f]+);)/gi, '&')   // &amp;amp; のような二重のものも
-    .replace(/&(lt|gt|quot|apos|nbsp|amp);/gi, (_, k) => ({ lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', amp: '&' })[k.toLowerCase()])
-    .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(+n))
-    .replace(/&#x([0-9a-f]+);/gi, (_, n) => String.fromCodePoint(parseInt(n, 16)));
-}
 async function usAi(prompt, resources, cls){
   const res = await aiFetch('/api/analyze', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt, resources, temperature: 0.3, models: autoModelChain(cls || 'high') }) });
   const d = await res.json().catch(() => ({ ok: false, error: `HTTP ${res.status}` }));
@@ -664,7 +656,7 @@ function usInit(){
 // 保存は ssgus_video（東証の ssg_video とは別）。音声は部品の IndexedDB に namespace「us-日付」で置く。
 const US_VID_KEY = 'ssgus_video';
 let usVidHandle = null;
-function usVidLoad(){ try{ return JSON.parse(localStorage.getItem(US_VID_KEY) || 'null'); }catch(e){ return null; } }
+function usVidLoad(){ try{ return usUnentDeep(JSON.parse(localStorage.getItem(US_VID_KEY) || 'null')); }catch(e){ return null; } }   // dot で作った場面の台本に入った &amp; も戻す（2026-12-18）
 function usVidSave(o){ try{ localStorage.setItem(US_VID_KEY, JSON.stringify(o)); }catch(e){ console.warn('米国版の動画の保存に失敗', e); } if(typeof usSyncKick === 'function') usSyncKick(); }
 function usVidStatus(msg, cls){ usStatus('usVidStatus', msg, cls); }
 
@@ -673,7 +665,7 @@ async function usScreenText(){
   const res = await aiFetch('/api/analyze', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt: US_SCREEN_PROMPT, resources, temperature: 0.3, models: ssgScreenModelChain((document.getElementById('vidScreenModel') || {}).value || '', (document.getElementById('autoModelOverride') || {}).value || ''), json: true }) });   // ⚙設定「一言・まとめのモデル」
   const d = await res.json().catch(() => ({ ok: false, error: `HTTP ${res.status}` }));
   if(!d.ok) throw new Error(d.error || '画面の文を作れませんでした');
-  return usParseScreenText(d.text);   // assets/us-core.js
+  return usUnentDeep(usParseScreenText(d.text));   // assets/us-core.js（&amp; なども戻す）
 }
 
 // 動画のデータを作る（AI は呼ばない）。台本のその区切りが前と同じなら、前の文と音声の長さを引き継ぐ（東証版の vidBuild と同じ）

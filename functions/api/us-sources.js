@@ -314,7 +314,11 @@ async function countriesOf(symbols, env, key, errors) {
 }
 
 async function nasdaqDay(date) {
-  const d = await getJson(`https://api.nasdaq.com/api/calendar/earnings?date=${date}`, { Accept: "application/json, text/plain, */*" });
+  // 2026-12-18：Cloudflare から HTTP 520 で取れなくなった（ブラウザからは取れる）。ブラウザに近い見出しを付けて1回だけやり直す。
+  // それでも取れないときは、時価総額を Finnhub の会社情報で補う（partEarnings の mcapFallback）
+  const url = `https://api.nasdaq.com/api/calendar/earnings?date=${date}`;
+  const hd = { Accept: "application/json, text/plain, */*", "Accept-Language": "en-US,en;q=0.9", Origin: "https://www.nasdaq.com", Referer: "https://www.nasdaq.com/" };
+  const d = await getJson(url, hd).catch(async () => { await new Promise((r) => setTimeout(r, 800)); return getJson(url, hd); });
   const rows = (d && d.data && d.data.rows) || [];
   const tmap = { "time-pre-market": "bmo", "time-after-hours": "amc" };
   return rows.map((r) => ({
@@ -335,6 +339,43 @@ async function finnhubRange(from, to, key) {
     revenueEstimate: num(r.revenueEstimate), revenueActual: num(r.revenueActual),
     quarter: r.quarter, year: r.year,
   }));
+}
+
+// Nasdaq が取れなかった日の決算に、時価総額・社名を Finnhub の会社情報（profile2）で入れる（2026-12-18 すみぽん「マイクロンの引け後の決算が入ってない」。
+// Nasdaq が HTTP 520 で取れず、時価総額が無いので全部が「時価総額の下限」で外れていた）。
+// 取った値は R2 に7日とっておく（外への取得の回数の上限があるので、1回の呼び出しで新しく取るのは MCAP_NEW 件まで。売上の予想が大きい順）
+const MCAP_KEY = "common/us-mcap.json", MCAP_NEW = 20, MCAP_DAYS = 7;
+async function mcapFallback(rows, env, key, errors) {
+  if (!rows.length) return;
+  let cache = {}, country = null;
+  try { const o = env && env.STATE ? await env.STATE.get(MCAP_KEY) : null; if (o) cache = (await o.json()) || {}; } catch (e) {}
+  const now = Date.now(), fresh = (s) => cache[s] && now - (cache[s].at || 0) < MCAP_DAYS * 864e5;
+  const need = rows.filter((r) => !fresh(r.symbol))
+    .sort((a, b) => (b.must - a.must) || ((b.revenueEstimate || 0) - (a.revenueEstimate || 0)))
+    .slice(0, key ? MCAP_NEW : 0).map((r) => r.symbol);
+  if (need.length) {
+    const got = await Promise.all(need.map((s) => getJson(`https://finnhub.io/api/v1/stock/profile2?symbol=${encodeURIComponent(s)}&token=${encodeURIComponent(key)}`).catch(() => null)));
+    let changed = false;
+    need.forEach((s, i) => {
+      const d = got[i];
+      if (!d || typeof d !== "object") return;
+      const m = num(d.marketCapitalization);   // 百万ドル
+      cache[s] = { mcap: m === null ? null : m * 1e6, name: String(d.name || ""), at: now };
+      if (d.country !== undefined) (country = country || {})[s] = String(d.country || "");
+      changed = true;
+    });
+    if (changed && env && env.STATE) await env.STATE.put(MCAP_KEY, JSON.stringify(cache), { httpMetadata: { contentType: "application/json" } }).catch(() => {});
+    // 国も分かったので、国の控え（日本株の ADR を外す用）にも入れて、countriesOf で取り直さない
+    if (country && env && env.STATE) {
+      try { const o = await env.STATE.get(COUNTRY_KEY); const cc = (o && (await o.json())) || {}; Object.assign(cc, country); await env.STATE.put(COUNTRY_KEY, JSON.stringify(cc), { httpMetadata: { contentType: "application/json" } }); } catch (e) {}
+    }
+  }
+  let unknown = 0;
+  for (const r of rows) {
+    const c = cache[r.symbol];
+    if (c && c.mcap !== null && c.mcap !== undefined) { r.mcap = c.mcap; if (!r.name && c.name) r.name = c.name; } else unknown++;
+  }
+  errors.push(`Nasdaq が取れなかったので、時価総額は Finnhub の会社情報で代わりに入れました${unknown ? `（${unknown} 件は分からず、時価総額の条件で外れています。もう一度取得すると増えます）` : ""}`);
 }
 
 // 秒 → ニューヨークの日付
@@ -375,9 +416,10 @@ async function yahooAfterHours(symbol, target) {
 async function partEarnings({ target, prev, env, must, minCap, max, th }) {
   const errors = [];
   const key = env.FINNHUB_API_KEY || "";
+  const nqFailed = new Set();   // Nasdaq が取れなかった日（時価総額を Finnhub で補う）
   const [nqT, nqP, fh] = await Promise.all([
-    nasdaqDay(target).catch((e) => { errors.push(`Nasdaq（${target}）：${errMsg(e)}`); return []; }),
-    prev ? nasdaqDay(prev).catch((e) => { errors.push(`Nasdaq（${prev}）：${errMsg(e)}`); return []; }) : [],
+    nasdaqDay(target).catch((e) => { errors.push(`Nasdaq（${target}）：${errMsg(e)}`); nqFailed.add(target); return []; }),
+    prev ? nasdaqDay(prev).catch((e) => { errors.push(`Nasdaq（${prev}）：${errMsg(e)}`); nqFailed.add(prev); return []; }) : [],
     key ? finnhubRange(prev || target, target, key).catch((e) => { errors.push(`Finnhub：${errMsg(e)}`); return null; }) : null,
   ]);
   if (!key) errors.push("FINNHUB_API_KEY が未設定です（売上の予想・実績と EPS の実績が入りません。EPS の予想は Nasdaq の値）");
@@ -407,6 +449,7 @@ async function partEarnings({ target, prev, env, must, minCap, max, th }) {
   const mustSet = new Set(must);
   let list = [...rows.values()].map((r) => ({ ...r, session: timing(r), must: mustSet.has(r.symbol) })).filter((r) => r.session);
   const total = list.length;
+  if (nqFailed.size) await mcapFallback(list.filter((r) => nqFailed.has(r.date) && (r.mcap === null || r.mcap === undefined)), env, key, errors);
   list = list.filter((r) => r.must || (r.mcap !== null && r.mcap !== undefined && r.mcap >= minCap));
   list.sort((a, b) => (b.must - a.must) || ((b.mcap || 0) - (a.mcap || 0)));
   // 日本株の ADR を外す（必ず載せる銘柄に入れたものは残す）

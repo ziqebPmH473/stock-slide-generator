@@ -156,7 +156,7 @@ export async function usPress(ctx, req) {
   const us = await humanUsSettings(ctx.env).catch(() => null) || {};
   const C = coreOf(doc, dict, us);
   // 読み取ったレポート（画面の US.parsed と同じ。保存はしない。画面も開いたときに読み直す）
-  const setReport = (t) => { doc.state.report = t; doc.state.parsed = String(t || "").trim() ? C.usParseReport(t) : null; };
+  const setReport = (t) => { t = C.usUnentAmp(t); doc.state.report = t; doc.state.parsed = String(t || "").trim() ? C.usParseReport(t) : null; };
   setReport(doc.state.report);
   const parsed = () => doc.state.parsed;
   const hs = await humanSettings(ctx.env).catch(() => null) || {};
@@ -309,7 +309,7 @@ export async function usPress(ctx, req) {
       if (!parsed()) throw new Stop(409, `レポート（JSON）がまだありません（先に「${B.PASTE}」）`);
       if (!fcDone(flow)) throw new Stop(409, `FC が終わっていません（指摘ゼロの「${B.REC_FCCK}」か、「${B.FIX}」の結果の貼付が最後でない）`);
       const d = await callAnalyze(ctx, { prompt: C.usScriptPrompt(), resources: C.usResources(), temperature: 0.3, models: textModels() });
-      doc.state.script = C.usStripBlank(String(d.text || "").trim());
+      doc.state.script = C.usStripBlank(C.usUnent(d.text).trim());
       doc.video = C.usVidNext(doc.video, now);
       doc.state.step = "v";
       flow.finished = { at: now, model: d.model };
@@ -321,7 +321,7 @@ export async function usPress(ctx, req) {
       notAwaiting(); needData();
       if (!parsed()) throw new Stop(409, `レポート（JSON）がまだありません（先に「${B.PASTE}」）`);
       const d = await callAnalyze(ctx, { prompt: C.US_SNS_PROMPT, resources: C.usResources(), temperature: 0.3, models: textModels() });
-      const r = C.usSnsFromAnswer(d.text);
+      const r = C.usSnsFromAnswer(C.usUnent(d.text));
       doc.state.snsThumb = r.thumb; doc.state.snsX = r.x;
       // サムネ案を作り直したら、選ぶ案はおすすめに戻す（画面と同じ）
       if (doc.video && doc.video.thumbPick) { doc.video = Object.assign({}, doc.video); delete doc.video.thumbPick; }
@@ -338,7 +338,7 @@ export async function usPress(ctx, req) {
       let sc = null, aiError = null, model = "";
       for (let i = 0; i < 2 && !sc; i++) {
         const d = await callAnalyze(ctx, { prompt: C.US_SCREEN_PROMPT, resources: C.usScreenResources(), temperature: 0.3, models, json: true });
-        try { sc = C.usParseScreenText(d.text); model = d.model; aiError = null; } catch (e) { aiError = String(e.message || e); }
+        try { sc = C.usUnentDeep(C.usParseScreenText(d.text)); model = d.model; aiError = null; } catch (e) { aiError = String(e.message || e); }
       }
       if (!sc) throw new Stop(502, `一言・まとめを作れませんでした：${aiError}`);
       doc.video = C.usApplyScreen(doc.video, sc);
@@ -352,7 +352,7 @@ export async function usPress(ctx, req) {
       notAwaiting(); needData(); needText();
       if (!doc.state.script) throw new Stop(409, `先に「${B.FINISH}」で台本を作ってください`);
       const before = C.usScriptSections();
-      const next = C.usStripBlank(text.trim());
+      const next = C.usStripBlank(C.usUnent(text).trim());
       doc.state.script = next;
       const after = C.usScriptSections();
       if (!Object.keys(after).length) throw new Stop(400, "台本の区切りの行（[オープニング] など）が見つかりません。区切りの行も含めた全文で書き戻してください（保存していません）");
