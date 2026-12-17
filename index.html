@@ -979,6 +979,14 @@ Appier G|4180|818|+96|+13.30%
           <option value="gemini-2.5-flash-preview-tts">Gemini 2.5 Flash TTS Preview (軽量・高速)</option>
         </select>
       </div>
+      <!-- 読み上げの頭・尻の雑音を手で消す（2026-12-17 すみぽん）。消した部分は無音にする（長さは変えない） -->
+      <div style="grid-column:1/-1;">
+        <label style="display:flex;justify-content:space-between;font-size:11px;color:var(--muted);"><span>✂ 頭の雑音を消す（開始位置）</span><b id="autoTtsHeadVal" style="color:var(--accent);">0ms</b></label>
+        <input type="range" id="autoTtsHead" min="0" max="3000" step="10" value="0" style="width:100%;cursor:pointer;margin:2px 0;" oninput="document.getElementById('autoTtsHeadVal').textContent=this.value+'ms'" onchange="autoTtsEdgeChanged()">
+        <label style="display:flex;justify-content:space-between;font-size:11px;color:var(--muted);"><span>✂ 尻の雑音を消す（終了位置）</span><b id="autoTtsTailVal" style="color:var(--accent);">0ms</b></label>
+        <input type="range" id="autoTtsTail" min="0" max="3000" step="10" value="0" style="width:100%;cursor:pointer;margin:2px 0;" oninput="document.getElementById('autoTtsTailVal').textContent=this.value+'ms'" onchange="autoTtsEdgeChanged()">
+        <div style="font-size:10px;color:var(--muted);">読み上げ1本ごとの最初・最後を、ここで決めた長さだけ無音にします（切らないので長さと余韻はそのまま）。場面ごとの音声は、動かしたあと各場面の ↻ を押すと入ります（声は作り直さずに、今の音声に入れ直します）。</div>
+      </div>
     </div>
     <button class="btn" id="autoTtsBtn" style="margin-top:10px;" data-btn="音声を生成（自動版）" onclick="autoGenerateTts(this)">🔊 音声を生成</button>
     <div id="autoTtsStatus" style="font-size:12px;color:var(--muted);text-align:center;min-height:18px;margin:4px 0;"></div>
@@ -1519,7 +1527,7 @@ function apClearTextarea(id){ apSetValue(id, ''); }
 const AP_STORAGE_IDS = ['apTextbox1','apFcReport','apTextbox2','mainInput','thumbInput',
   'autoFcReport','autoRankOut','autoMeigaraIn','autoMeigaraOut','autoSlideText','autoSnsThumb','autoSnsX','autoScriptOut','autoScriptOut2','autoThumbInput','autoScriptFinal','vThumbL1','vThumbL2','vThumbL3'];
 // 設定系（テキスト一括リセットの対象外・常時保持）
-const AP_SETTING_IDS = ['autoFixedHashtags','autoReadings','vThumbFrom2','autoModelOverride','vidScreenModel','autoTtsVoice','autoTtsModel','autoTtsClarity','autoTtsGap','autoTtsFormat'];   // 読み上げの補正・間・形式も保持（読み込み直し・取込で音が変わらないように）
+const AP_SETTING_IDS = ['autoFixedHashtags','autoReadings','vThumbFrom2','autoModelOverride','vidScreenModel','autoTtsVoice','autoTtsModel','autoTtsClarity','autoTtsGap','autoTtsFormat','autoTtsHead','autoTtsTail'];   // 読み上げの補正・間・形式も保持（読み込み直し・取込で音が変わらないように）
 const THUMB_DEFAULT = '日経平均は*大幅高*：半導体の強気相場：#日米合意#で%主役交代%';
 const SSG_PREFIX = 'ssg_';
 // サムネ1段目の初期値は、日経平均の値動きから言葉を決める（2％超＝大幅、0.5％未満＝小幅、0.1％未満＝ほぼ横ばい、前日と逆向きなら反発・反落）
@@ -1644,7 +1652,7 @@ function apInit(){
   // フィールド復元
   apLoadAll();
   // スライダーの表示値（補正%・間ms）を保存した値に合わせる
-  try{ const c=document.getElementById('autoTtsClarity'), cv=document.getElementById('autoTtsClarityVal'); if(c&&cv) cv.textContent=c.value+'%'; const g=document.getElementById('autoTtsGap'), gv=document.getElementById('autoTtsGapVal'); if(g&&gv) gv.textContent=g.value+'ms'; }catch(e){}
+  try{ const c=document.getElementById('autoTtsClarity'), cv=document.getElementById('autoTtsClarityVal'); if(c&&cv) cv.textContent=c.value+'%'; const g=document.getElementById('autoTtsGap'), gv=document.getElementById('autoTtsGapVal'); if(g&&gv) gv.textContent=g.value+'ms'; for(const k of ['Head','Tail']){ const e=document.getElementById('autoTts'+k), ev=document.getElementById('autoTts'+k+'Val'); if(e&&ev) ev.textContent=e.value+'ms'; } }catch(e){}
   apBindAutosave();
   try{ updateScriptStats(); }catch(e){}
   // 基準日
@@ -3560,11 +3568,46 @@ async function autoFloatToWavBuf(s, sr){
 // ・先頭チャンクの頭／末尾チャンクの尻は元のまま（外側は触らない）
 // ・トリムで語尾を切らないよう guard 分だけ残す
 // ※WAVへ書き出さず生のサンプルを返す（変換側で再デコード不要にして高速化）
+// ---- 読み上げの頭・尻の雑音を手で消す（2026-12-17 すみぽん「雑音きえてない。開始・終了位置を調整できるように」）----
+// ✂ のスライダーの長さだけ、最初・最後を 0 にする（切らない＝長さ・余韻はそのまま）。境目は 10ms でなめらかに
+function autoTtsEdgeMs(){
+  const v=id=>Math.max(0, parseInt((document.getElementById(id)||{}).value||'0',10)||0);
+  return { head:v('autoTtsHead'), tail:v('autoTtsTail') };
+}
+function autoMuteEdges(s, sr, ms){
+  const { head, tail }=ms||autoTtsEdgeMs();
+  if(!head && !tail) return s;
+  const n=s.length, a=Math.min(n, Math.round(sr*head/1000)), b=Math.max(a, n-Math.round(sr*tail/1000)), f=Math.round(sr*0.01);
+  for(let i=0;i<a;i++) s[i]=0;
+  for(let i=b;i<n;i++) s[i]=0;
+  for(let k=0;k<f;k++){ const g=k/f; if(head && a+k<b) s[a+k]*=g; if(tail && b-1-k>=a) s[b-1-k]*=g; }
+  return s;
+}
+// 場面ごとの読み上げ（動画の部品の tts）に ✂ を入れる。元の音声は覚えておき、✂ を動かしてから ↻ を押したときは
+// 声を作り直さずに（API を呼ばずに）今の ✂ で入れ直す。✂ を動かしていなければ、↻ はいつもどおり声を作り直す
+const autoTtsRawCache=new Map();   // 台本の文|声|モデル → { blob, seconds, edge }
+async function autoTtsWithEdges(fetchTts, text, voice, model){
+  const key=text+'|'+voice+'|'+(model||''), edge=JSON.stringify(autoTtsEdgeMs());
+  let c=autoTtsRawCache.get(key);
+  if(!c || c.edge===edge){ const r=await fetchTts(text); c={ blob:r.blob, seconds:r.seconds }; }
+  c.edge=edge; autoTtsRawCache.set(key, c);
+  const ms=autoTtsEdgeMs();
+  if(!ms.head && !ms.tail) return { blob:c.blob, seconds:c.seconds };
+  const AC=window.AudioContext||window.webkitAudioContext; const ctx=new AC();
+  try{
+    const d=await ctx.decodeAudioData(await c.blob.arrayBuffer());
+    const s=autoMuteEdges(d.getChannelData(0).slice(), d.sampleRate, ms);
+    return { blob:await autoBufToWav(s, d.sampleRate), seconds:c.seconds };
+  }finally{ ctx.close(); }
+}
+function autoTtsEdgeChanged(){
+  if(typeof autoRenderTts==='function') autoRenderTts();   // ③の1本の読み上げは、すぐ入れ直す
+}
 async function autoConcatWavs(b64list, gapMs){
   if(!b64list || b64list.length===0) return { samples:new Float32Array(0), sampleRate:24000 };
   const AC=window.AudioContext||window.webkitAudioContext; const ctx=new AC();
   const chans=[]; let sr=24000;
-  for(const b of b64list){ const d=await ctx.decodeAudioData(autoB64ToBuf(b).slice(0)); chans.push(d.getChannelData(0).slice()); sr=d.sampleRate; }
+  for(const b of b64list){ const d=await ctx.decodeAudioData(autoB64ToBuf(b).slice(0)); chans.push(autoMuteEdges(d.getChannelData(0).slice(), d.sampleRate)); sr=d.sampleRate; }   // 1本ごとに頭・尻の雑音を消す
   ctx.close();
   if(b64list.length===1) return { samples:chans[0], sampleRate:sr };
   const thr=0.006, guard=Math.round(sr*0.03); // 無音しきい値／語尾を残すガード30ms
@@ -4756,7 +4799,7 @@ async function vidMountNow(force){
   const props={
     data, settings:saved.settings||null, namespace:data.date,
     controlsEl:document.getElementById('vidControls'),
-    tts:(t)=>KV.tse.fetchTts('/api/tts', voice(), model())(t),
+    tts:(t)=>autoTtsWithEdges(KV.tse.fetchTts('/api/tts', voice(), model()), t, voice(), model()),   // ✂ 頭・尻の雑音を消す
     // ③で作った読み上げ（台本が同じなら、TTS を呼ばずにこれを場面ごとに切り分ける）
     importNarration: async ()=>{
       if(!AutoState.ttsParts || !AutoState.ttsParts.length || !AutoState.ttsText) return null;

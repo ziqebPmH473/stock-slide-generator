@@ -634,15 +634,16 @@ function ssgVidBuild(a){
   const settings=Object.assign({}, prev.settings||{}, { narration });
   return { saved:{ months, data, settings, hist:{ nikkei:histFull.nikkei, topix:histFull.topix }, builtAt:a.builtAt||new Date().toISOString() }, noScript };
 }
-// 仮の一言：東証版は日経平均の円の上げ下げ（例「日経平均 170円高」）、米国版は S&P500 の騰落率（例「S&P500 0.8%高」）。指数が無ければ ''
+// 仮の一言：東証版は日経平均の上げ下げ（例「日経平均 上昇」。数字は書かない）、米国版は S&P500 の騰落率（例「S&P500 0.8%高」）。指数が無ければ ''
 function ssgHeadlineFallback(data){
   const ch=(data&&data.charts)||[];
   if(data&&data.market==='us'){
     const c=ch.find(x=>/S&P/.test(x.name))||ch[0]; if(!c || c.pct==null) return '';
     const p=Math.abs(Number(c.pct)); return p<0.005 ? `${c.name} 横ばい` : `${c.name} ${p.toFixed(1)}%${c.pct>0?'高':'安'}`;
   }
+  // 東証版は数字を書かない（2026-12-17 すみぽん「具体的な数字書くな」）。上げ下げだけ
   const c=ch.find(x=>/日経平均/.test(x.name)); if(!c || c.change==null) return '';
-  const v=Math.round(Math.abs(Number(c.change))); return v===0 ? '日経平均 横ばい' : `日経平均 ${v}円${c.change>0?'高':'安'}`;
+  const v=Math.round(Math.abs(Number(c.change))); return v===0 ? '日経平均 横ばい' : `日経平均 ${c.change>0?'上昇':'下落'}`;
 }
 // 冒頭の一言・まとめの AI の返答 → { headline, summary }
 function ssgParseScreenText(text){
