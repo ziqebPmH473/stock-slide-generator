@@ -985,7 +985,7 @@ Appier G|4180|818|+96|+13.30%
         <input type="range" id="autoTtsHead" min="0" max="3000" step="10" value="0" style="width:100%;cursor:pointer;margin:2px 0;" oninput="document.getElementById('autoTtsHeadVal').textContent=this.value+'ms'" onchange="autoTtsEdgeChanged()">
         <label style="display:flex;justify-content:space-between;font-size:11px;color:var(--muted);"><span>✂ 尻の雑音を消す（終了位置）</span><b id="autoTtsTailVal" style="color:var(--accent);">0ms</b></label>
         <input type="range" id="autoTtsTail" min="0" max="3000" step="10" value="0" style="width:100%;cursor:pointer;margin:2px 0;" oninput="document.getElementById('autoTtsTailVal').textContent=this.value+'ms'" onchange="autoTtsEdgeChanged()">
-        <div style="font-size:10px;color:var(--muted);">読み上げ1本ごとの最初・最後を、ここで決めた長さだけ無音にします（切らないので長さと余韻はそのまま）。場面ごとの音声は、動かしたあと各場面の ↻ を押すと入ります（声は作り直さずに、今の音声に入れ直します）。</div>
+        <div style="font-size:10px;color:var(--muted);">読み上げ1本ごとの最初・最後を、ここで決めた長さだけ無音にします（切らないので長さと余韻はそのまま）。作ってある音声に入れます（作り直しません）。動かすとすぐ入れ直され、0 に戻せば元の音声に戻ります。</div>
       </div>
     </div>
     <button class="btn" id="autoTtsBtn" style="margin-top:10px;" data-btn="音声を生成（自動版）" onclick="autoGenerateTts(this)">🔊 音声を生成</button>
@@ -3583,25 +3583,39 @@ function autoMuteEdges(s, sr, ms){
   for(let k=0;k<f;k++){ const g=k/f; if(head && a+k<b) s[a+k]*=g; if(tail && b-1-k>=a) s[b-1-k]*=g; }
   return s;
 }
-// 場面ごとの読み上げ（動画の部品の tts）に ✂ を入れる。元の音声は覚えておき、✂ を動かしてから ↻ を押したときは
-// 声を作り直さずに（API を呼ばずに）今の ✂ で入れ直す。✂ を動かしていなければ、↻ はいつもどおり声を作り直す
-const autoTtsRawCache=new Map();   // 台本の文|声|モデル → { blob, seconds, edge }
-async function autoTtsWithEdges(fetchTts, text, voice, model){
-  const key=text+'|'+voice+'|'+(model||''), edge=JSON.stringify(autoTtsEdgeMs());
-  let c=autoTtsRawCache.get(key);
-  if(!c || c.edge===edge){ const r=await fetchTts(text); c={ blob:r.blob, seconds:r.seconds }; }
-  c.edge=edge; autoTtsRawCache.set(key, c);
-  const ms=autoTtsEdgeMs();
-  if(!ms.head && !ms.tail) return { blob:c.blob, seconds:c.seconds };
+// 場面ごとの読み上げ（③動画）に ✂ を入れる：作った音声はそのまま保存しておき、動画の部品が読むときに ✂ を入れて渡す
+// （作り直さない。保存してある音声に、あとから何度でも入れ直せる。2026-12-17 すみぽん「作成済みの音声の調整」）
+// 保存先は動画の部品と同じ IndexedDB（kessan-viz-audio の kv、鍵は tse/<日付>/<名前>）
+function vidAudioStore(ns){
+  const open=()=>new Promise((ok,ng)=>{ const r=indexedDB.open('kessan-viz-audio',1); r.onupgradeneeded=()=>r.result.createObjectStore('kv'); r.onsuccess=()=>ok(r.result); r.onerror=()=>ng(r.error); });
+  const tx=(mode,fn)=>open().then(db=>new Promise((ok,ng)=>{ const t=db.transaction('kv',mode), q=fn(t.objectStore('kv')); t.oncomplete=()=>{ db.close(); ok(q?q.result:undefined); }; t.onerror=()=>{ db.close(); ng(t.error); }; }));
+  const key=k=>k==='bgm' ? '_common/bgm' : `${ns}/${k}`;
+  return {
+    get: async k=>{
+      const d=(await tx('readonly', st=>st.get(key(k))))??null;
+      if(!d || !d.blob || !String(k).startsWith('nar:')) return d;
+      return Object.assign({}, d, { blob: await vidMutedBlob(d.blob) });
+    },
+    put: (k,v)=>tx('readwrite', st=>{ st.put(v, key(k)); }).then(()=>{}),
+    del: k=>tx('readwrite', st=>{ st.delete(key(k)); }).then(()=>{}),
+  };
+}
+const vidMutedCache=new WeakMap();   // 元の音声 → { edge, blob }
+async function vidMutedBlob(blob){
+  const ms=autoTtsEdgeMs(); if(!ms.head && !ms.tail) return blob;
+  const edge=JSON.stringify(ms), c=vidMutedCache.get(blob); if(c && c.edge===edge) return c.blob;
   const AC=window.AudioContext||window.webkitAudioContext; const ctx=new AC();
   try{
-    const d=await ctx.decodeAudioData(await c.blob.arrayBuffer());
-    const s=autoMuteEdges(d.getChannelData(0).slice(), d.sampleRate, ms);
-    return { blob:await autoBufToWav(s, d.sampleRate), seconds:c.seconds };
-  }finally{ ctx.close(); }
+    const d=await ctx.decodeAudioData(await blob.arrayBuffer());
+    const out=await autoBufToWav(autoMuteEdges(d.getChannelData(0).slice(), d.sampleRate, ms), d.sampleRate);
+    vidMutedCache.set(blob, { edge, blob:out });
+    return out;
+  }catch(e){ return blob; }
+  finally{ ctx.close(); }
 }
 function autoTtsEdgeChanged(){
   if(typeof autoRenderTts==='function') autoRenderTts();   // ③の1本の読み上げは、すぐ入れ直す
+  if(typeof vidHandle!=='undefined' && vidHandle) vidMount(true);   // 場面ごとの音声も、保存してある音声に入れ直して読み直させる
 }
 async function autoConcatWavs(b64list, gapMs){
   if(!b64list || b64list.length===0) return { samples:new Float32Array(0), sampleRate:24000 };
@@ -4799,7 +4813,8 @@ async function vidMountNow(force){
   const props={
     data, settings:saved.settings||null, namespace:data.date,
     controlsEl:document.getElementById('vidControls'),
-    tts:(t)=>autoTtsWithEdges(KV.tse.fetchTts('/api/tts', voice(), model()), t, voice(), model()),   // ✂ 頭・尻の雑音を消す
+    tts:(t)=>KV.tse.fetchTts('/api/tts', voice(), model())(t),
+    audioStore:vidAudioStore(`tse/${data.date}`),   // ✂ 頭・尻の雑音：保存してある音声に、読むときに入れる（毎回新しく渡して読み直させる）
     // ③で作った読み上げ（台本が同じなら、TTS を呼ばずにこれを場面ごとに切り分ける）
     importNarration: async ()=>{
       if(!AutoState.ttsParts || !AutoState.ttsParts.length || !AutoState.ttsText) return null;
