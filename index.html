@@ -979,14 +979,8 @@ Appier G|4180|818|+96|+13.30%
           <option value="gemini-2.5-flash-preview-tts">Gemini 2.5 Flash TTS Preview (軽量・高速)</option>
         </select>
       </div>
-      <!-- 読み上げの頭・尻の雑音を手で消す（2026-12-17 すみぽん）。消した部分は無音にする（長さは変えない） -->
-      <div style="grid-column:1/-1;">
-        <label style="display:flex;justify-content:space-between;font-size:11px;color:var(--muted);"><span>✂ 頭の雑音を消す（開始位置）</span><b id="autoTtsHeadVal" style="color:var(--accent);">0ms</b></label>
-        <input type="range" id="autoTtsHead" min="0" max="3000" step="10" value="0" style="width:100%;cursor:pointer;margin:2px 0;" oninput="document.getElementById('autoTtsHeadVal').textContent=this.value+'ms'" onchange="autoTtsEdgeChanged()">
-        <label style="display:flex;justify-content:space-between;font-size:11px;color:var(--muted);"><span>✂ 尻の雑音を消す（終了位置）</span><b id="autoTtsTailVal" style="color:var(--accent);">0ms</b></label>
-        <input type="range" id="autoTtsTail" min="0" max="3000" step="10" value="0" style="width:100%;cursor:pointer;margin:2px 0;" oninput="document.getElementById('autoTtsTailVal').textContent=this.value+'ms'" onchange="autoTtsEdgeChanged()">
-        <div style="font-size:10px;color:var(--muted);">読み上げ1本ごとの最初・最後を、ここで決めた長さだけ無音にします（切らないので長さと余韻はそのまま）。作ってある音声に入れます（作り直しません）。動かすとすぐ入れ直され、0 に戻せば元の音声に戻ります。</div>
-      </div>
+      <!-- 読み上げの頭・尻の雑音を手で消す（2026-12-17 すみぽん）。読み上げ1本ずつ、頭・尻を別々に。消した部分は無音にする（長さは変えない） -->
+      <div id="vidEdgeRows" style="grid-column:1/-1;"></div>
     </div>
     <button class="btn" id="autoTtsBtn" style="margin-top:10px;" data-btn="音声を生成（自動版）" onclick="autoGenerateTts(this)">🔊 音声を生成</button>
     <div id="autoTtsStatus" style="font-size:12px;color:var(--muted);text-align:center;min-height:18px;margin:4px 0;"></div>
@@ -1527,7 +1521,7 @@ function apClearTextarea(id){ apSetValue(id, ''); }
 const AP_STORAGE_IDS = ['apTextbox1','apFcReport','apTextbox2','mainInput','thumbInput',
   'autoFcReport','autoRankOut','autoMeigaraIn','autoMeigaraOut','autoSlideText','autoSnsThumb','autoSnsX','autoScriptOut','autoScriptOut2','autoThumbInput','autoScriptFinal','vThumbL1','vThumbL2','vThumbL3'];
 // 設定系（テキスト一括リセットの対象外・常時保持）
-const AP_SETTING_IDS = ['autoFixedHashtags','autoReadings','vThumbFrom2','autoModelOverride','vidScreenModel','autoTtsVoice','autoTtsModel','autoTtsClarity','autoTtsGap','autoTtsFormat','autoTtsHead','autoTtsTail'];   // 読み上げの補正・間・形式も保持（読み込み直し・取込で音が変わらないように）
+const AP_SETTING_IDS = ['autoFixedHashtags','autoReadings','vThumbFrom2','autoModelOverride','vidScreenModel','autoTtsVoice','autoTtsModel','autoTtsClarity','autoTtsGap','autoTtsFormat'];   // 読み上げの補正・間・形式も保持（読み込み直し・取込で音が変わらないように）
 const THUMB_DEFAULT = '日経平均は*大幅高*：半導体の強気相場：#日米合意#で%主役交代%';
 const SSG_PREFIX = 'ssg_';
 // サムネ1段目の初期値は、日経平均の値動きから言葉を決める（2％超＝大幅、0.5％未満＝小幅、0.1％未満＝ほぼ横ばい、前日と逆向きなら反発・反落）
@@ -1652,7 +1646,7 @@ function apInit(){
   // フィールド復元
   apLoadAll();
   // スライダーの表示値（補正%・間ms）を保存した値に合わせる
-  try{ const c=document.getElementById('autoTtsClarity'), cv=document.getElementById('autoTtsClarityVal'); if(c&&cv) cv.textContent=c.value+'%'; const g=document.getElementById('autoTtsGap'), gv=document.getElementById('autoTtsGapVal'); if(g&&gv) gv.textContent=g.value+'ms'; for(const k of ['Head','Tail']){ const e=document.getElementById('autoTts'+k), ev=document.getElementById('autoTts'+k+'Val'); if(e&&ev) ev.textContent=e.value+'ms'; } }catch(e){}
+  try{ const c=document.getElementById('autoTtsClarity'), cv=document.getElementById('autoTtsClarityVal'); if(c&&cv) cv.textContent=c.value+'%'; const g=document.getElementById('autoTtsGap'), gv=document.getElementById('autoTtsGapVal'); if(g&&gv) gv.textContent=g.value+'ms'; }catch(e){}
   apBindAutosave();
   try{ updateScriptStats(); }catch(e){}
   // 基準日
@@ -3569,13 +3563,12 @@ async function autoFloatToWavBuf(s, sr){
 // ・トリムで語尾を切らないよう guard 分だけ残す
 // ※WAVへ書き出さず生のサンプルを返す（変換側で再デコード不要にして高速化）
 // ---- 読み上げの頭・尻の雑音を手で消す（2026-12-17 すみぽん「雑音きえてない。開始・終了位置を調整できるように」）----
-// ✂ のスライダーの長さだけ、最初・最後を 0 にする（切らない＝長さ・余韻はそのまま）。境目は 10ms でなめらかに
-function autoTtsEdgeMs(){
-  const v=id=>Math.max(0, parseInt((document.getElementById(id)||{}).value||'0',10)||0);
-  return { head:v('autoTtsHead'), tail:v('autoTtsTail') };
-}
+// ・③動画の場面ごとの音声は、何本かの読み上げ（1本＝いくつかの場面）を作って場面ごとに切り分けたもの。雑音が乗るのは
+//   1本ずつの頭と尻なので、1本ずつ「頭」「尻」の長さを別々に決める（頭はその本の最初の場面の頭、尻は最後の場面の尻にだけ入る）
+// ・作った音声は保存したまま書き換えない。動画の部品が読むときに入れる（作り直さない。0 に戻せば元の音声）
+// ・決めた長さは日付ごとに、その本の最初と最後の場面の名前で覚える（ssgVidEdges:<日付>）
 function autoMuteEdges(s, sr, ms){
-  const { head, tail }=ms||autoTtsEdgeMs();
+  const head=ms.head||0, tail=ms.tail||0;
   if(!head && !tail) return s;
   const n=s.length, a=Math.min(n, Math.round(sr*head/1000)), b=Math.max(a, n-Math.round(sr*tail/1000)), f=Math.round(sr*0.01);
   for(let i=0;i<a;i++) s[i]=0;
@@ -3583,26 +3576,90 @@ function autoMuteEdges(s, sr, ms){
   for(let k=0;k<f;k++){ const g=k/f; if(head && a+k<b) s[a+k]*=g; if(tail && b-1-k>=a) s[b-1-k]*=g; }
   return s;
 }
-// 場面ごとの読み上げ（③動画）に ✂ を入れる：作った音声はそのまま保存しておき、動画の部品が読むときに ✂ を入れて渡す
-// （作り直さない。保存してある音声に、あとから何度でも入れ直せる。2026-12-17 すみぽん「作成済みの音声の調整」）
-// 保存先は動画の部品と同じ IndexedDB（kessan-viz-audio の kv、鍵は tse/<日付>/<名前>）
-function vidAudioStore(ns){
+const VID_SCENE_ORDER=[['cover','オープニング'],['index','指数'],['contrib','寄与度'],['sectors','業種'],['rise','値上がり率'],['fall','値下がり率'],['trading','売買代金'],['news','ニュース'],['summary','まとめ']];
+const vidNorm=t=>String(t||'').replace(/\s/g,'');
+function vidEdgeDate(){ const o=vidLoadSaved(); return (o&&o.data&&o.data.date)||''; }
+function vidEdgeGet(){ try{ return JSON.parse(localStorage.getItem('ssgVidEdges:'+vidEdgeDate())||'{}')||{}; }catch(e){ return {}; } }
+function vidEdgeSet(o){ try{ localStorage.setItem('ssgVidEdges:'+vidEdgeDate(), JSON.stringify(o)); }catch(e){} }
+// 動画の部品が読み上げを作るときの1本（台本の文の並び）を覚える（どの場面が同じ1本か）
+function vidCallsGet(){ try{ return JSON.parse(localStorage.getItem('ssgVidCalls:'+vidEdgeDate())||'[]')||[]; }catch(e){ return []; } }
+function vidCallRecord(t){
+  const body=String(t||'').replace(/^次の文章を[^\n]*読み上げてください[^\n]*\n+/, '');
+  const a=vidCallsGet(); a.push(vidNorm(body)); while(a.length>30) a.shift();
+  try{ localStorage.setItem('ssgVidCalls:'+vidEdgeDate(), JSON.stringify(a)); }catch(e){}
+}
+// 動画の部品と同じ分け方（1本 420 文字くらいずつ、文字数で均等に）。覚えた1本が無い音声（前に作ったもの）に使う
+function vidReplicateGroups(ids, texts){
+  const R=ids.map(id=>texts[id].length), U=R.reduce((a,b)=>a+b,0), E=Math.min(ids.length, Math.max(1, Math.ceil(U/420)));
+  const out=[]; let He=0, Ze=0;
+  for(let q=1;q<E;q++){
+    const P=U*q/E; let gn=Ze+1, dt=Infinity, t=He;
+    for(let D=Ze+1; D<ids.length-(E-q)+1; D++){ t+=R[D-1]; const on=Math.abs(t-P); if(on<dt){ dt=on; gn=D; } }
+    for(let D=Ze; D<gn; D++) He+=R[D];
+    out.push(ids.slice(Ze,gn)); Ze=gn;
+  }
+  out.push(ids.slice(Ze)); return out;
+}
+// ③の音声①②から取り込んだ音声なら、どの場面が①・②のどちらか（文の重なりで決める）
+function vidPartGroups(ids, texts){
+  const parts=(typeof autoScriptParts==='function' ? autoScriptParts() : []).map(p=>vidNorm(ssgStripHd(p)));
+  if(parts.length<1) return null;
+  const which=ids.map(id=>{
+    const w=vidNorm(texts[id]); let best=-1, bs=0;
+    parts.forEach((p,pi)=>{ let sc=0; for(let i=0;i+4<=w.length;i+=2) if(p.includes(w.slice(i,i+4))) sc++; if(sc>bs){ bs=sc; best=pi; } });
+    return best;
+  });
+  if(which.some(x=>x<0)) return null;
+  const out=[]; ids.forEach((id,i)=>{ if(i>0 && which[i]===which[i-1]) out[out.length-1].push(id); else out.push([id]); });
+  return out;
+}
+function vidAudioDb(){
   const open=()=>new Promise((ok,ng)=>{ const r=indexedDB.open('kessan-viz-audio',1); r.onupgradeneeded=()=>r.result.createObjectStore('kv'); r.onsuccess=()=>ok(r.result); r.onerror=()=>ng(r.error); });
-  const tx=(mode,fn)=>open().then(db=>new Promise((ok,ng)=>{ const t=db.transaction('kv',mode), q=fn(t.objectStore('kv')); t.oncomplete=()=>{ db.close(); ok(q?q.result:undefined); }; t.onerror=()=>{ db.close(); ng(t.error); }; }));
+  return (mode,fn)=>open().then(db=>new Promise((ok,ng)=>{ const t=db.transaction('kv',mode), q=fn(t.objectStore('kv')); t.oncomplete=()=>{ db.close(); ok(q?q.result:undefined); }; t.onerror=()=>{ db.close(); ng(t.error); }; }));
+}
+// 今ある場面の音声を、読み上げ1本ずつにまとめる → [{ key:'cover~sectors', ids:[...] }]
+async function vidEdgePieces(ns){
+  const tx=vidAudioDb(), recs={};
+  for(const [id] of VID_SCENE_ORDER){ try{ const d=await tx('readonly', st=>st.get(`${ns}/nar:${id}`)); if(d && d.blob) recs[id]=d; }catch(e){} }
+  const ids=VID_SCENE_ORDER.map(x=>x[0]).filter(id=>recs[id]);
+  if(!ids.length) return [];
+  const texts={}; ids.forEach(id=>texts[id]=String(recs[id].text||'').trim());
+  // 1) 覚えた1本（新しいものが優先）
+  const calls=vidCallsGet(), callOf={};
+  ids.forEach(id=>{ const w=vidNorm(texts[id]); for(let c=calls.length-1;c>=0;c--) if(w && calls[c].includes(w)){ callOf[id]=c; break; } });
+  let groups;
+  if(ids.every(id=>callOf[id]!==undefined)){
+    groups=[]; ids.forEach((id,i)=>{ if(i>0 && callOf[id]===callOf[ids[i-1]]) groups[groups.length-1].push(id); else groups.push([id]); });
+  }else if(ids.every(id=>(recs[id].speed||'normal')==='normal') && vidPartGroups(ids, texts)){
+    groups=vidPartGroups(ids, texts);   // 2) ③の音声①②から取り込んだもの
+  }else{
+    groups=vidReplicateGroups(ids, texts);   // 3) 動画の部品と同じ分け方
+  }
+  return groups.map(g=>({ key:g[0]+'~'+g[g.length-1], ids:g }));
+}
+// 動画の部品に渡す保存先。動画の部品の保存（kessan-viz-audio の kv、鍵は <ns>/<名前>）と同じ場所を読み書きし、読むときに ✂ を入れる
+function vidAudioStore(ns){
+  const tx=vidAudioDb();
   const key=k=>k==='bgm' ? '_common/bgm' : `${ns}/${k}`;
+  let pieces=null;   // この保存先で1回だけ数える（✂ を動かす・音声を作ると新しい保存先になる）
   return {
     get: async k=>{
       const d=(await tx('readonly', st=>st.get(key(k))))??null;
       if(!d || !d.blob || !String(k).startsWith('nar:')) return d;
-      return Object.assign({}, d, { blob: await vidMutedBlob(d.blob) });
+      if(!pieces) pieces=vidEdgePieces(ns);
+      const id=String(k).slice(4), pc=(await pieces).find(p=>p.ids.includes(id)); vidEdgeRowsSoon();
+      if(!pc) return d;
+      const set=vidEdgeGet()[pc.key]||{};
+      const ms={ head: pc.ids[0]===id ? (set.head||0) : 0, tail: pc.ids[pc.ids.length-1]===id ? (set.tail||0) : 0 };
+      if(!ms.head && !ms.tail) return d;
+      return Object.assign({}, d, { blob: await vidMutedBlob(d.blob, ms) });
     },
-    put: (k,v)=>tx('readwrite', st=>{ st.put(v, key(k)); }).then(()=>{}),
-    del: k=>tx('readwrite', st=>{ st.delete(key(k)); }).then(()=>{}),
+    put: (k,v)=>tx('readwrite', st=>{ st.put(v, key(k)); }).then(()=>{ pieces=null; }),
+    del: k=>tx('readwrite', st=>{ st.delete(key(k)); }).then(()=>{ pieces=null; }),
   };
 }
 const vidMutedCache=new WeakMap();   // 元の音声 → { edge, blob }
-async function vidMutedBlob(blob){
-  const ms=autoTtsEdgeMs(); if(!ms.head && !ms.tail) return blob;
+async function vidMutedBlob(blob, ms){
   const edge=JSON.stringify(ms), c=vidMutedCache.get(blob); if(c && c.edge===edge) return c.blob;
   const AC=window.AudioContext||window.webkitAudioContext; const ctx=new AC();
   try{
@@ -3613,15 +3670,30 @@ async function vidMutedBlob(blob){
   }catch(e){ return blob; }
   finally{ ctx.close(); }
 }
-function autoTtsEdgeChanged(){
-  if(typeof autoRenderTts==='function') autoRenderTts();   // ③の1本の読み上げは、すぐ入れ直す
-  if(typeof vidHandle!=='undefined' && vidHandle) vidMount(true);   // 場面ごとの音声も、保存してある音声に入れ直して読み直させる
+// 1本ずつの ✂ の行（③動画の声・モデルの下）
+let vidEdgeRowsT=null;
+function vidEdgeRowsSoon(){ clearTimeout(vidEdgeRowsT); vidEdgeRowsT=setTimeout(vidRenderEdgeRows, 300); }
+async function vidRenderEdgeRows(){
+  const box=document.getElementById('vidEdgeRows'); if(!box) return;
+  const date=vidEdgeDate(); if(!date){ box.innerHTML=''; return; }
+  const pieces=await vidEdgePieces(`tse/${date}`);
+  if(!pieces.length){ box.innerHTML=''; return; }
+  const name=id=>(VID_SCENE_ORDER.find(x=>x[0]===id)||[id,id])[1], set=vidEdgeGet();
+  const sl=(pk,side,label,v)=>`<label style="display:flex;justify-content:space-between;font-size:11px;color:var(--muted);"><span>${label}</span><b id="vidEdgeV_${pk}_${side}" style="color:var(--accent);">${v}ms</b></label>
+    <input type="range" min="0" max="3000" step="10" value="${v}" style="width:100%;cursor:pointer;margin:0 0 2px;" oninput="document.getElementById('vidEdgeV_${pk}_${side}').textContent=this.value+'ms'" onchange="vidEdgeChanged('${pk}','${side}',this.value)">`;
+  box.innerHTML=`<div style="font-size:11px;color:var(--muted);margin:6px 0 2px;">✂ 読み上げの頭・尻の雑音を消す（1本ずつ。消した部分は無音になり、長さ・余韻はそのまま。作ってある音声に入れるので作り直しません。0 で元に戻ります）</div>`+
+    pieces.map((p,i)=>{ const v=set[p.key]||{}, pk=p.key.replace(/[^a-z~]/gi,''), nm=p.ids.length>1 ? `${name(p.ids[0])}〜${name(p.ids[p.ids.length-1])}` : name(p.ids[0]);
+      return `<div style="border:1px solid var(--border);border-radius:6px;padding:4px 8px;margin:4px 0;"><div style="font-size:12px;font-weight:700;">${i+1}本目（${autoEsc(nm)}）</div>${sl(pk,'head','頭（'+autoEsc(name(p.ids[0]))+'の最初）',v.head||0)}${sl(pk,'tail','尻（'+autoEsc(name(p.ids[p.ids.length-1]))+'の最後）',v.tail||0)}</div>`; }).join('');
+}
+function vidEdgeChanged(key, side, val){
+  const o=vidEdgeGet(); o[key]=Object.assign({}, o[key]||{}, { [side]: Math.max(0, parseInt(val,10)||0) }); vidEdgeSet(o);
+  if(typeof vidHandle!=='undefined' && vidHandle) vidMount(true);   // 保存してある音声に入れ直して読み直させる
 }
 async function autoConcatWavs(b64list, gapMs){
   if(!b64list || b64list.length===0) return { samples:new Float32Array(0), sampleRate:24000 };
   const AC=window.AudioContext||window.webkitAudioContext; const ctx=new AC();
   const chans=[]; let sr=24000;
-  for(const b of b64list){ const d=await ctx.decodeAudioData(autoB64ToBuf(b).slice(0)); chans.push(autoMuteEdges(d.getChannelData(0).slice(), d.sampleRate)); sr=d.sampleRate; }   // 1本ごとに頭・尻の雑音を消す
+  for(const b of b64list){ const d=await ctx.decodeAudioData(autoB64ToBuf(b).slice(0)); chans.push(d.getChannelData(0).slice()); sr=d.sampleRate; }
   ctx.close();
   if(b64list.length===1) return { samples:chans[0], sampleRate:sr };
   const thr=0.006, guard=Math.round(sr*0.03); // 無音しきい値／語尾を残すガード30ms
@@ -4804,6 +4876,7 @@ async function vidMountNow(force){
   const saved=vidLoadSaved();
   const sel=document.getElementById('vidMonths'); if(sel && saved && saved.months) sel.value=saved.months;
   if(!saved || !saved.data) return;
+  vidEdgeRowsSoon();   // ✂ 1本ずつの行
   if(vidHandle && !force) return;
   const KV=await vidLoadLib();
   const thumbSig=vidThumbSig();   // 画像にする前の文言を覚えておく（書き出しの前に、変わっていたら作り直す）
@@ -4813,7 +4886,7 @@ async function vidMountNow(force){
   const props={
     data, settings:saved.settings||null, namespace:data.date,
     controlsEl:document.getElementById('vidControls'),
-    tts:(t)=>KV.tse.fetchTts('/api/tts', voice(), model())(t),
+    tts:(t)=>{ vidCallRecord(t); return KV.tse.fetchTts('/api/tts', voice(), model())(t); },   // どの場面が同じ1本か覚える（✂ を1本ずつ入れるため）
     audioStore:vidAudioStore(`tse/${data.date}`),   // ✂ 頭・尻の雑音：保存してある音声に、読むときに入れる（毎回新しく渡して読み直させる）
     // ③で作った読み上げ（台本が同じなら、TTS を呼ばずにこれを場面ごとに切り分ける）
     importNarration: async ()=>{
