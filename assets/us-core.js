@@ -22,8 +22,8 @@ const US_DEFAULT_SET = {
   moversCap: 2,    // 変動率の高い銘柄の時価総額の下限（十億ドル）
   max: 16,         // 決算一覧に載せる数（1ページ8銘柄×2）
   // 載せる銘柄の決まり（2026-11-14 すみぽん）。決算一覧：大型（時価総額）か、値動きが大きい。個別株ニュース：時価総額と値動きの両方
-  bigCap: 100,     // 決算一覧：この時価総額（十億ドル）以上なら値動きに関係なく載せる
-  earnMove: 5,     // 決算一覧：値動き（引け後の銘柄は時間外）が ±この％以上なら載せる
+  bigCap: 100,     // 決算一覧：この時価総額（十億ドル）以上か、
+  earnMove: 5,     // 値動き（引け後の銘柄は時間外）が ±この％以上なら、先に載せる（残りは時価総額の大きい順で埋める）
   newsCap: 10,     // 個別株ニュース：候補にする時価総額の下限（十億ドル）
   newsMove: 5,     // 個別株ニュース：候補にする値動きの下限（±％）
   eu: 3, ed: -1, su: 1, sd: -0.5,   // 天気の幅（％）：EPS の晴れ／雨、売上の晴れ／雨（たたき台）
@@ -140,17 +140,23 @@ function usEarnRows(useAi = true){
 function usPickedEarn(){ return usEarnRows().filter(r => r.picked).sort((a, b) => a.aiRank - b.aiRank); }
 // 値動き：当日の引け後に決算を出した銘柄は時間外、それ以外は当日
 function usEarnMove(r){ return r.session === 'afterhours' && r.afterPct !== null && r.afterPct !== undefined ? r.afterPct : r.dayPct; }
-// 決算一覧に載せる銘柄の決まり（⚙設定で変えられる）：
-//   必ず載せる銘柄／時価総額が「大型」以上／値動きが ±「決算の値動き」％以上（時価総額は候補の下限以上）。値動きの大きい順に、載せる数まで
+// 決算一覧に載せる銘柄の決まり（⚙設定で変えられる。2026-12-18 すみぽん「値動きに関わらず、できるだけ多く載せる（2ページになってもよい）。
+// 決算の数字のあるもので、株価が大きく動いたもの・時価総額が大きいもので判断」）：
+//   候補（時価総額が「決算の候補」以上と、必ず載せる銘柄）を、次の順で「載せる数」（1ページ8銘柄×2まで）になるまで埋める
+//   1. 必ず載せる銘柄
+//   2. 決算の数字（EPS か売上の実績）があり、時価総額が「大型」以上か値動きが ±「決算の値動き」％以上 … 値動きの大きい順
+//   3. 決算の数字があるほかの銘柄 … 時価総額の大きい順
+//   決算の数字（EPS・売上の実績）がまだ無い銘柄は載せない（必ず載せる銘柄は除く。2026-12-18 すみぽん）
+//   数字はツールが取った値で見る（AI の答えで載せる銘柄が変わらないように）
 // 返すのは { ティッカー: 載せる順 }
 function usEarnRank(){
   const e = US.data && US.data.earnings; if(!e || !e.rows) return {};
   const s = usSettings();
-  const ok = e.rows.filter(r => {
-    const mv = Math.abs(usN(usEarnMove(r)) ?? 0);
-    return r.must || (usN(r.mcap) ?? 0) >= s.bigCap * 1e9 || mv >= s.earnMove;
-  });
-  ok.sort((a, b) => (b.must - a.must) || (Math.abs(usN(usEarnMove(b)) ?? 0) - Math.abs(usN(usEarnMove(a)) ?? 0)));
+  const mv = (r) => Math.abs(usN(usEarnMove(r)) ?? 0), cap = (r) => usN(r.mcap) ?? 0;
+  const hasNum = (r) => usN(r.eps && r.eps.actual) !== null || usN(r.revenue && r.revenue.actual) !== null;
+  const big = (r) => cap(r) >= s.bigCap * 1e9 || mv(r) >= s.earnMove;
+  const tier = (r) => r.must ? 0 : big(r) ? 1 : 2;
+  const ok = e.rows.filter(r => r.must || hasNum(r)).sort((a, b) => (tier(a) - tier(b)) || (big(a) && big(b) ? mv(b) - mv(a) : cap(b) - cap(a)));
   const out = {}; ok.slice(0, usMaxEarn()).forEach((r, i) => { out[r.symbol] = i; });
   return out;
 }
