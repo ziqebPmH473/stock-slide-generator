@@ -12,7 +12,7 @@ const US_STATE_KEY = 'ssgus_state';
 const US_SET_KEY = 'ssgus_settings';
 // 画面と dot で同じもの（数字の表し方・候補の選び方・プロンプト・動画のデータの組み立て）は assets/us-core.js（2026-12-12）
 const USC = UsCore.make({ state: () => US, settings: () => usSettings(), names: () => US_NAMES, dict: () => window.MEIGARA_DICT, core: globalThis });
-const { US_DEFAULT_SET, US_TAG_OTHERS, US_TAG_ASSETS, US_SCRIPT_TAGS, US_TAG_ALIAS, US_TAG_RE, US_SCENE_LABEL, US_EARN_PER_PAGE, usFut, usN, usFmt, usPct, usSign, usCls, usRev, usCap, usDateJa, US_W_ICON, usW, US_TIMING, usHourJa, usJa, usWeather, usSaneActual, usEarnRows, usPickedEarn, usEarnMove, usEarnRank, usNewsCandidates, usMaxEarn, usDow, usAddDays, usLocal, usOsakaDay, usNyDay, usFixed, usFetchedJst, usDataText, US_COLLECT_PROMPT, usParseReport, usStockItems, usReportText, usResources, usScriptPrompt, US_SNS_PROMPT, usStripBlank, usFixedTags, usScriptBody, usScriptChars, usScriptSections, usVideoData, US_NAR_MAP, US_READINGS, usReading, usNarration, usOrderByMention, usTseData, US_SCREEN_PROMPT, usSummaryFallback, usCollectPrompt, usFactCheckPrompt, usSnsFromAnswer, usScreenResources, usParseScreenText, usVidNext, usApplyScreen, usNyCloseMin } = USC;
+const { US_DEFAULT_SET, US_TAG_OTHERS, US_TAG_ASSETS, US_SCRIPT_TAGS, US_TAG_ALIAS, US_TAG_RE, US_SCENE_LABEL, US_EARN_PER_PAGE, usFut, usN, usFmt, usPct, usSign, usCls, usRev, usCap, usDateJa, US_W_ICON, usW, US_TIMING, usHourJa, usJa, usNoClass, usWeather, usSaneActual, usEarnRows, usPickedEarn, usEarnMove, usEarnRank, usNewsCandidates, usMaxEarn, usDow, usAddDays, usLocal, usOsakaDay, usNyDay, usFixed, usFetchedJst, usDataText, US_COLLECT_PROMPT, usParseReport, usStockItems, usReportText, usResources, usScriptPrompt, US_SNS_PROMPT, usStripBlank, usFixedTags, usScriptBody, usScriptChars, usScriptSections, usVideoData, US_NAR_MAP, US_READINGS, usReading, usNarration, usOrderByMention, usTseData, US_SCREEN_PROMPT, usSummaryFallback, usCollectPrompt, usFactCheckPrompt, usSnsFromAnswer, usScreenResources, usParseScreenText, usVidNext, usApplyScreen, usNyCloseMin } = USC;
 let US = { data: null, report: '', parsed: null, script: '', snsThumb: '', snsX: '', step: '1' };
 
 // ---------- 保存 ----------
@@ -379,7 +379,7 @@ function usRenderEarnings(){
     const fill = (k) => r.aiFilled.includes(k) ? '<span class="us-ai" title="AI が決算発表から補った実績">AI</span>' : '';
     return `<tr class="${r.picked ? '' : 'us-off'}">
       <td class="num">${r.picked ? (r.aiRank + 1) : '－'}</td>
-      <td><b>${autoEsc(r.symbol)}</b>${r.must ? ' <span class="us-must">必ず</span>' : ''}<br>${autoEsc(r.nameJa || r.name)}</td>
+      <td><b>${autoEsc(r.symbol)}</b>${r.must ? ' <span class="us-must">必ず</span>' : ''}<br>${autoEsc(usNoClass(r.nameJa || r.name))}</td>
       <td class="num">${usCap(r.mcap)}</td>
       <td>${usHourJa(r)}<br><span class="mut">${autoEsc(r.reportDate || '')}</span></td>
       <td class="num ${usCls(r.dayPct)}">${usPct(r.dayPct)}</td>
@@ -401,7 +401,7 @@ function usRenderMovers(){
   const el = document.getElementById('usMovers'); if(!el) return;
   const v = US.data && US.data.movers;
   if(!v){ el.innerHTML = ''; return; }
-  const list = (k, t) => `<div><b>${t}</b>${(v[k] || []).slice(0, 15).map(q => `<div class="us-mv"><span>${autoEsc(q.symbol)}</span><span class="mut">${autoEsc((usJa(q.symbol) || q.name || '').slice(0, 22))}</span><span class="num ${usCls(q.pct)}">${usPct(q.pct)}</span></div>`).join('')}</div>`;
+  const list = (k, t) => `<div><b>${t}</b>${(v[k] || []).slice(0, 15).map(q => `<div class="us-mv"><span>${autoEsc(q.symbol)}</span><span class="mut">${autoEsc((usJa(q.symbol) || usNoClass(q.name) || '').slice(0, 22))}</span><span class="num ${usCls(q.pct)}">${usPct(q.pct)}</span></div>`).join('')}</div>`;
   el.innerHTML = `<div class="mut" style="margin:4px 0;">時価総額 ${Math.round((v.minCap || 0) / 1e8)}億ドル以上・${autoEsc(v.asOf || '')}時点（場面には出さず、AI が個別株を選ぶ材料にする）</div><div class="us-mvs">${list('gainers', '値上がり')}${list('losers', '値下がり')}${list('actives', '売買が多い')}</div>`;
 }
 
@@ -481,7 +481,7 @@ function usEarnRowHtml(r){
   const diff = (x) => (x.diffPct !== null && x.diffPct !== undefined ? `<br><span class="mut">予想比 ${usPct(x.diffPct)}</span>` : '');
   const src = /^https?:\/\//.test(String(r.guidanceSource || '')) ? ` <a href="${autoEsc(r.guidanceSource)}" target="_blank" rel="noopener" class="mut">出典</a>` : '';
   return `<tr><td class="num">${r.aiRank + 1}</td>
-    <td><b>${autoEsc(r.nameJa || r.name)}</b><br><span class="mut">${autoEsc(r.symbol)}</span></td>
+    <td><b>${autoEsc(usNoClass(r.nameJa || r.name))}</b><br><span class="mut">${autoEsc(r.symbol)}</span></td>
     <td>${usHourJa(r)}</td>
     <td class="num ${usCls(mv)}">${usPct(mv)}${after ? '<br><span class="mut">（アフター）</span>' : ''}</td>
     <td>${usW(r.revenue.weather)}${fill('売上')}${diff(r.revenue)}</td>
@@ -1227,7 +1227,7 @@ function usImgStockTags(data, ids){
   const list = [...(on('usStocks') ? (u.stocks || []) : []), ...(on('usEarnings1') ? (u.earnings || []).flat() : [])];
   const tagName = typeof wkTagName === 'function' ? wkTagName : (n => String(n || '').replace(/[\s#&'.,()（）・]/g, ''));
   const seen = new Set(), out = [];
-  for(const x of list){ const k = x && (x.symbol || x.name); const t = x && tagName(usJa(x.symbol) || x.name); if(!t || seen.has(k)) continue; seen.add(k); out.push('#' + t); }
+  for(const x of list){ const k = x && (x.symbol || x.name); const t = x && tagName(usJa(x.symbol) || usNoClass(x.name)); if(!t || seen.has(k)) continue; seen.add(k); out.push('#' + t); }
   return out;
 }
 function usImgCaption(data, saved, ids){

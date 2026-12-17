@@ -213,7 +213,7 @@ export async function usPress(ctx, req) {
           prevTime: r.prevTime || undefined, closeTime: r.closeTime || undefined, prevCloseTime: r.prevCloseTime || undefined, shifted: r.shifted || undefined, prevShifted: r.prevShifted || undefined,
           source: r.source || undefined, note: r.note || undefined, shown: !r.error, error: r.error || undefined })),
         futures: fut ? { source: fut.source, value: fut.value, change: C.usFut(fut).chg, pct: C.usFut(fut).pct, base: C.usFut(fut).base, baseLabel: C.usFut(fut).label, time: fut.time, fixed: C.usFixed("futures") } : null,
-        earnings: C.usPickedEarn().map((r) => ({ symbol: r.symbol, name: r.nameJa || r.name, timing: C.usHourJa(r), dayPct: r.dayPct, afterPct: r.afterPct })),
+        earnings: C.usPickedEarn().map((r) => ({ symbol: r.symbol, name: C.usNoClass(r.nameJa || r.name), timing: C.usHourJa(r), dayPct: r.dayPct, afterPct: r.afterPct })),
         newsCandidates: C.usNewsCandidates().map((x) => ({ symbol: x.symbol, name: C.usJa(x.symbol, x.name), pct: x.pct, after: x.after })),
         next: B.COLLECT,
       };

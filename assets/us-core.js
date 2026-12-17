@@ -69,7 +69,17 @@ function usHourJa(r){
   return '場中';
 }
 
-function usJa(sym, fallback){ return US_NAMES[String(sym || '').toUpperCase()] || fallback || ''; }
+// 種類株の印（クラスA・B など）は社名に書かない（2026-12-17 すみぽん）。株探の「アルファベットA株」「バークシャー・ハサウェイB」、
+// 英語名の「Alphabet Inc. Class A」「… Cl A」などから外す。functions/api/us-sources.js の noShareClass と同じ
+function usNoClass(name){
+  return String(name || '')
+    .replace(/\s*[（(]?\s*クラス\s*[A-CＡ-Ｃ]\s*(?:株)?\s*[）)]?/g, '')
+    .replace(/([ァ-ヶー・])\s*[A-CＡ-Ｃ]\s*株?$/, '$1')
+    .replace(/\s*[-,]?\s*\(?\bClass\s+[A-C]\b\)?(?:\s+(?:Common|Ordinary|Capital|Subordinate|Voting)?\s*(?:Stock|Shares?))?/gi, '')
+    .replace(/\s+Cl\.?\s+[A-C]\b/g, '')
+    .trim();
+}
+function usJa(sym, fallback){ return usNoClass(US_NAMES[String(sym || '').toUpperCase()] || fallback || ''); }
 // ---------- 天気（サーバーの weatherOf と同じ決め方。AI が補った実績でも同じ計算をする）----------
 function usWeather(act, est, kind, th){
   act = usN(act); est = usN(est);
@@ -248,13 +258,13 @@ function usDataText(opt = {}){
       const rev = `売上 予想 ${r.revenue.estimate === null ? '－' : Math.round(r.revenue.estimate)}・実績 ${r.revenue.actual === null ? '実績なし' : Math.round(r.revenue.actual)}${r.revenue.weather ? '（' + r.revenue.weather + '）' : ''}`;
       // 台本用には時刻を渡さない（台本に時刻を入れさせない。時刻は画面の注記に出す）。時間外は取引中の値
       const mv = r.session === 'afterhours' ? `当日 ${usPct(r.dayPct)}${opt.withAi ? '【確定】' : ''}・時間外 ${usPct(r.afterPct)}${opt.withAi ? '【取引中】' : (r.afterTime ? '（日本時間 ' + r.afterTime + '時点）' : '')}` : `当日 ${usPct(r.dayPct)}${opt.withAi ? '【確定】' : ''}`;
-      L.push(`${r.symbol}（${r.nameJa ? r.nameJa + '／' : ''}${r.name}、時価総額 ${usCap(r.mcap)}）：${usHourJa(r)}の決算（${r.reportDate}）。${mv}。${eps}。${rev}${opt.withAi && r.guidance ? `。見通し ${r.guidance}${r.guidanceInfo ? `（${r.guidanceInfo.period}の${r.guidanceInfo.metric} 会社の見通し ${r.guidanceInfo.value}・市場予想 ${r.guidanceInfo.consensus}）` : ''}` : ''}${opt.withAi && r.comment ? `。コメント：${r.comment}` : ''}`);
+      L.push(`${r.symbol}（${r.nameJa ? usNoClass(r.nameJa) + '／' : ''}${usNoClass(r.name)}、時価総額 ${usCap(r.mcap)}）：${usHourJa(r)}の決算（${r.reportDate}）。${mv}。${eps}。${rev}${opt.withAi && r.guidance ? `。見通し ${r.guidance}${r.guidanceInfo ? `（${r.guidanceInfo.period}の${r.guidanceInfo.metric} 会社の見通し ${r.guidanceInfo.value}・市場予想 ${r.guidanceInfo.consensus}）` : ''}` : ''}${opt.withAi && r.comment ? `。コメント：${r.comment}` : ''}`);
     }
   }
   if(!opt.noMovers){
     const s = usSettings(), c = usNewsCandidates();
     L.push(`\n【個別株ニュースの候補】（ツールが絞った。時価総額 ${Math.round(s.newsCap * 10)}億ドル以上・値動き ±${s.newsMove}%以上・決算一覧の銘柄を除く。値動きの大きい順）`);
-    L.push(c.length ? c.map(q => `${q.symbol}（${usJa(q.symbol) ? usJa(q.symbol) + '／' : ''}${q.name}、時価総額 ${usCap(q.mcap)}）${usPct(q.pct)}${q.after ? '（時間外）' : ''}`).join('\n') : 'なし');
+    L.push(c.length ? c.map(q => `${q.symbol}（${usJa(q.symbol) ? usJa(q.symbol) + '／' : ''}${usNoClass(q.name)}、時価総額 ${usCap(q.mcap)}）${usPct(q.pct)}${q.after ? '（時間外）' : ''}`).join('\n') : 'なし');
   }
   return L.join('\n');
 }
@@ -304,7 +314,7 @@ const US_COLLECT_PROMPT = `{{date}}（米国東部時間）の米国株式市場
   - 実績が入っている銘柄は epsActual・revenueActual を null のままにする。
 
 ４．銘柄名
-・nameJa には、【ツールが取得したデータ】に日本語の社名（「／」の前）があればそのまま書く。無い銘柄だけ、日本で一般的なカタカナの社名を書く（例：エヌビディア、アップル）。
+・nameJa には、【ツールが取得したデータ】に日本語の社名（「／」の前）があればそのまま書く。種類株の印（「A株」「B」「クラスA」など）は付けない。無い銘柄だけ、日本で一般的なカタカナの社名を書く（例：エヌビディア、アップル）。
 
 【出力】次の形の JSON だけを出力してください。
 {
@@ -399,7 +409,7 @@ function usScriptPrompt(){
 ・ひとつの区切りの中で、同じ内容を、言い換えても同じ言葉でも、くり返し言わないでください。
 ・オープニングとまとめで日付を言うときは、米国の日付を月日で言ってください（「昨夜」「本日」は使わない）。
 ・オープニングでは、個別の指数の値動きは言わないでください。
-・銘柄名はカタカナの社名で言い、ティッカー（英字の略号）は読まないでください。
+・銘柄名はカタカナの社名で言い、ティッカー（英字の略号）は読まないでください。社名に種類株の印（「A株」「B」「クラスA」など）は付けないでください（「アルファベットA株」ではなく「アルファベット」）。
 ・ドルの金額は「1.25ドル」「185億ドル」のように読める形で書いてください。
 ・時刻は台本に入れないでください（「日本時間8時55分時点」「午前7時時点」などは言わない。時刻は動画の画面に出します）。時間外の値動きは「時間外では4％高」のように、時刻を付けずに言ってください。
 【数字の読み方】
@@ -487,7 +497,7 @@ function usVideoData(){
   const p = US.parsed || { marketNews: [], stockNews: [] };
   // 決算一覧・個別株・ニュースは、台本で話す順に並べる（話さないものは後ろ。決算はそのあとでページに分ける）
   const earn = usOrderByMention(usPickedEarn().map(r => ({
-    symbol: r.symbol, name: r.nameJa || r.name, timing: usHourJa(r), session: r.session,
+    symbol: r.symbol, name: usNoClass(r.nameJa || r.name), timing: usHourJa(r), session: r.session,
     dayPct: r.dayPct, afterPct: r.afterPct, afterTime: r.afterTime,
     revenue: r.revenue.weather, eps: r.eps.weather, guidance: r.guidance, comment: r.comment,
     numbers: { epsEstimate: r.eps.estimate, epsActual: r.eps.actual, revenueEstimate: r.revenue.estimate, revenueActual: r.revenue.actual, aiFilled: r.aiFilled },
@@ -704,7 +714,7 @@ function usApplyScreen(cur, sc){
   return cur;
 }
 
-const api = { usAssetsNote, usCardWhen, usNyCloseMin, usNyCloseHm, US_DEFAULT_SET, US_TAG_OTHERS, US_TAG_ASSETS, US_SCRIPT_TAGS, US_TAG_ALIAS, US_TAG_RE, US_SCENE_LABEL, US_EARN_PER_PAGE, usFut, usN, usFmt, usPct, usSign, usCls, usRev, usCap, usDateJa, US_W_ICON, usW, US_TIMING, usHourJa, usJa, usWeather, usSaneActual, usEarnRows, usPickedEarn, usEarnMove, usEarnRank, usNewsCandidates, usMaxEarn, usDow, usAddDays, usLocal, usOsakaDay, usNyDay, usFixed, usFetchedJst, usDataText, US_COLLECT_PROMPT, usParseReport, usStockItems, usReportText, usResources, usScriptPrompt, US_SNS_PROMPT, usStripBlank, usFixedTags, usScriptBody, usScriptChars, usScriptSections, usVideoData, US_NAR_MAP, US_READINGS, usReading, usNarration, usOrderByMention, usTseData, US_SCREEN_PROMPT, usSummaryFallback, usCollectPrompt, usFactCheckPrompt, usSnsFromAnswer, usScreenResources, usParseScreenText, usVidNext, usApplyScreen };
+const api = { usAssetsNote, usCardWhen, usNyCloseMin, usNyCloseHm, US_DEFAULT_SET, US_TAG_OTHERS, US_TAG_ASSETS, US_SCRIPT_TAGS, US_TAG_ALIAS, US_TAG_RE, US_SCENE_LABEL, US_EARN_PER_PAGE, usFut, usN, usFmt, usPct, usSign, usCls, usRev, usCap, usDateJa, US_W_ICON, usW, US_TIMING, usHourJa, usJa, usNoClass, usWeather, usSaneActual, usEarnRows, usPickedEarn, usEarnMove, usEarnRank, usNewsCandidates, usMaxEarn, usDow, usAddDays, usLocal, usOsakaDay, usNyDay, usFixed, usFetchedJst, usDataText, US_COLLECT_PROMPT, usParseReport, usStockItems, usReportText, usResources, usScriptPrompt, US_SNS_PROMPT, usStripBlank, usFixedTags, usScriptBody, usScriptChars, usScriptSections, usVideoData, US_NAR_MAP, US_READINGS, usReading, usNarration, usOrderByMention, usTseData, US_SCREEN_PROMPT, usSummaryFallback, usCollectPrompt, usFactCheckPrompt, usSnsFromAnswer, usScreenResources, usParseScreenText, usVidNext, usApplyScreen };
 const out = {};
 for(const [k, v] of Object.entries(api)) out[k] = typeof v === 'function' ? function(){ US = E.state(); US_NAMES = E.names() || {}; return v.apply(this, arguments); } : v;
 return out;

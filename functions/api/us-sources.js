@@ -319,7 +319,7 @@ async function nasdaqDay(date) {
   const tmap = { "time-pre-market": "bmo", "time-after-hours": "amc" };
   return rows.map((r) => ({
     symbol: String(r.symbol || "").toUpperCase(),
-    name: r.name || "",
+    name: noShareClass(r.name),
     hour: tmap[r.time] || "",
     mcap: num(String(r.marketCap || "").replace(/[$,]/g, "")),
     epsEstimate: (() => { const s = String(r.epsForecast || ""); const v = num(s.replace(/[$,()]/g, "")); return v === null ? null : /\(/.test(s) ? -v : v; })(),
@@ -441,7 +441,7 @@ async function partEarnings({ target, prev, env, must, minCap, max, th }) {
     const eps = weatherOf(num(r.epsActual), num(r.epsEstimate), "eps", th);
     const rev = weatherOf(num(r.revenueActual), num(r.revenueEstimate), "rev", th);
     const row = {
-      symbol: r.symbol, name: r.name || p.name || "", mcap: r.mcap ?? null, reportDate: r.date, hour: r.hour || "",
+      symbol: r.symbol, name: noShareClass(r.name || p.name), mcap: r.mcap ?? null, reportDate: r.date, hour: r.hour || "",
       session: r.session, hourUnknown: !r.hour, must: r.must,   // hourUnknown：寄り前か引け後か分からない（Finnhub が無いとき）
       eps: { estimate: num(r.epsEstimate), actual: num(r.epsActual), ...eps },
       revenue: { estimate: num(r.revenueEstimate), actual: num(r.revenueActual), ...rev },
@@ -483,13 +483,23 @@ async function partMovers(minCap) {
       .map((q) => {
         asOf = Math.max(asOf, q.regularMarketTime || 0);
         return {
-          symbol: q.symbol, name: q.longName || q.shortName || "", pct: round(num(q.regularMarketChangePercent), 2),
+          symbol: q.symbol, name: noShareClass(q.longName || q.shortName), pct: round(num(q.regularMarketChangePercent), 2),
           price: num(q.regularMarketPrice), mcap: num(q.marketCap), volume: num(q.regularMarketVolume),
           earnings: q.earningsTimestamp ? jstLabel(q.earningsTimestamp) : "",
         };
       });
   });
   return { ok: Object.values(out).some((a) => a.length), asOf: asOf ? jstLabel(asOf) : "", minCap, ...out, errors };
+}
+
+// 種類株の印（クラスA・B など）は社名に書かない（2026-12-17 すみぽん）。assets/us-core.js の usNoClass と同じ
+function noShareClass(name) {
+  return String(name || "")
+    .replace(/\s*[（(]?\s*クラス\s*[A-CＡ-Ｃ]\s*(?:株)?\s*[）)]?/g, "")
+    .replace(/([ァ-ヶー・])\s*[A-CＡ-Ｃ]\s*株?$/, "$1")
+    .replace(/\s*[-,]?\s*\(?\bClass\s+[A-C]\b\)?(?:\s+(?:Common|Ordinary|Capital|Subordinate|Voting)?\s*(?:Stock|Shares?))?/gi, "")
+    .replace(/\s+Cl\.?\s+[A-C]\b/g, "")
+    .trim();
 }
 
 // ---------- 日本語の社名（part=names&symbols=CSCO,NBIS…）----------
@@ -502,7 +512,7 @@ async function partNames(symbols) {
       const r = await fetch(`https://us.kabutan.jp/stocks/${encodeURIComponent(sym.replace(/-/g, "."))}`, { headers: { "User-Agent": UA, "Accept-Language": "ja" } });
       if (!r.ok) return;
       const m = (await r.text()).match(/property=['"]og:title['"]\s+content=["']([^"']+?)\s*[（(][^【]*【/);
-      const ja = m ? m[1].replace(/&amp;/g, "&").trim() : "";
+      const ja = m ? noShareClass(m[1].replace(/&amp;/g, "&")) : "";
       if (ja) names[sym] = ja;
     } catch (e) {}
   }));
