@@ -2143,8 +2143,9 @@ function vThumbConfirm(){
   return !warn.length || confirm(warn.join('\n')+'\n\nこのまま書き出しますか？（③動画 の縦サムネの欄で直せます）');
 }
 function slideVThumb(key, o){
-  // 東証版の縦動画のサムネ（9:16）は、丸いラベル「〇秒で東証振り返り」と日付を 3:4 の中に置く（2026-12-18）
-  if(!o && (key||'916')==='916') o={ pill:vThumbPillLabel() };
+  // 東証版の縦動画のサムネ（9:16）は、丸いラベル「〇秒で東証振り返り」と日付を 3:4 の中に置く（2026-12-18）。
+  // 4:5（Instagram 投稿）も同じラベル。こちらは画像投稿の1枚目と同じ並び（上のバー無し・左上にラベル・同じ段の右に日付）
+  if(!o && ['916','45'].includes(key||'916')) o={ pill:vThumbPillLabel() };
   const sz = VTHUMB_SIZES[key] || VTHUMB_SIZES['916'];
   const W = sz.w, H = sz.h;
   const n = (o&&o.n) || vThumbBandCount();
@@ -2237,7 +2238,7 @@ function renderVThumbPreview(){
   area.style.cssText=`position:relative;overflow:hidden;border:1px solid var(--border);border-radius:6px;width:${w}px;height:${h}px;cursor:pointer;`;
   area.innerHTML=`<div style="position:absolute;top:0;left:0;width:${sz.w}px;height:${sz.h}px;transform:scale(${scale});transform-origin:top left;pointer-events:none;">${slideVThumb(key)}</div>`;
   // 9:16 のラベルの秒数は動画の部品で計算する。部品がまだ読めていなければ読んでから描き直す
-  if(key==='916' && !(window.KessanViz&&window.KessanViz.tse) && vidLoadSaved() && !renderVThumbPreview.loading){ renderVThumbPreview.loading=true; vidLoadLib().then(()=>renderVThumbPreview()).catch(()=>{}); }
+  if((key==='916'||key==='45') && !(window.KessanViz&&window.KessanViz.tse) && vidLoadSaved() && !renderVThumbPreview.loading){ renderVThumbPreview.loading=true; vidLoadLib().then(()=>renderVThumbPreview()).catch(()=>{}); }
 }
 
 // ratioId：サイズを選ぶ欄（全自動版の ④SNS は snsVThumbRatio）。statusId：結果を出す場所
