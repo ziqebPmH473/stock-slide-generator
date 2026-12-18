@@ -1958,9 +1958,9 @@ document.addEventListener('DOMContentLoaded', ()=>{ document.querySelectorAll('s
 // 決算分析の縦サムネを 3:4 に切ったときと同じ見え方：上の日付のバーは無し、ラベルは左上、日付は同じ段の右上（どちらも 3:4 の枠内）
 const VTHUMB_PILL = { fs:48, top:48, padY:12, padX:28, bd:4, gap:24, dateFs:46 };
 VTHUMB_PILL.h = VTHUMB_PILL.fs+VTHUMB_PILL.padY*2+VTHUMB_PILL.bd*2;
-// 縦動画のサムネ（9:16）の丸いラベル（2026-12-18 すみぽん「画像版のように、3:4 の中にラベルと日付」）：決算分析の縦サムネと同じ大きさ（字 72px）で、
-// 3:4（上下 240px を除いた範囲）の上端から 64px 下げた左上。日付は同じ段の右（上のバーからここへ移した。上のバーは黒いまま字は出さない）
-const VTHUMB_PILL_V = { fs:72, top:240+64, padY:18, padX:40, bd:5, gap:16, dateFs:64 };
+// 縦動画のサムネ（9:16）の丸いラベル（2026-12-18 すみぽん「画像版のように、3:4 の中にラベルと日付」）：3:4（上下 240px を除いた範囲）の上端から 64px 下げた左上。
+// 日付は同じ段の右（上のバーからここへ移した。上のバーは黒いまま字は出さない）。字は画像投稿（48px）より大きく、ラベルと日付が横に並んで収まる 56px
+const VTHUMB_PILL_V = { fs:56, top:240+64, padY:14, padX:32, bd:5, gap:20, dateFs:48 };
 VTHUMB_PILL_V.h = VTHUMB_PILL_V.fs+VTHUMB_PILL_V.padY*2+VTHUMB_PILL_V.bd*2;
 // ラベルの「〇秒で東証振り返り」の秒数（動画の長さから。2026-12-18 すみぽん）
 //   120秒未満：10秒単位で切り上げ（47秒→50秒、58秒→60秒、1分46秒→110秒）
