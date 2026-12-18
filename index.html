@@ -1958,6 +1958,27 @@ document.addEventListener('DOMContentLoaded', ()=>{ document.querySelectorAll('s
 // 決算分析の縦サムネを 3:4 に切ったときと同じ見え方：上の日付のバーは無し、ラベルは左上、日付は同じ段の右上（どちらも 3:4 の枠内）
 const VTHUMB_PILL = { fs:48, top:48, padY:12, padX:28, bd:4, gap:24, dateFs:46 };
 VTHUMB_PILL.h = VTHUMB_PILL.fs+VTHUMB_PILL.padY*2+VTHUMB_PILL.bd*2;
+// 縦動画のサムネ（9:16）の丸いラベル（2026-12-18 すみぽん「画像版のように、3:4 の中にラベルと日付」）：決算分析の縦サムネと同じ大きさ（字 72px）で、
+// 3:4（上下 240px を除いた範囲）の上端から 64px 下げた左上。日付は同じ段の右（上のバーからここへ移した。上のバーは黒いまま字は出さない）
+const VTHUMB_PILL_V = { fs:72, top:240+64, padY:18, padX:40, bd:5, gap:16, dateFs:64 };
+VTHUMB_PILL_V.h = VTHUMB_PILL_V.fs+VTHUMB_PILL_V.padY*2+VTHUMB_PILL_V.bd*2;
+// ラベルの「〇秒で東証振り返り」の秒数（動画の長さから。2026-12-18 すみぽん）
+//   120秒未満：10秒単位で切り上げ（47秒→50秒、58秒→60秒、1分46秒→110秒）
+//   切り上げて120秒以上：30秒単位で切り上げ、分・分半で（1分52秒→2分、2分14秒→2分半、2分40秒→3分）
+function vThumbDurText(sec){
+  if(!(sec>0)) return '';
+  const r10=Math.ceil(sec/10)*10;
+  if(r10<120) return r10+'秒';
+  const r30=Math.ceil(sec/30)*30;
+  return Math.floor(r30/60)+'分'+(r30%60?'半':'');
+}
+// 動画の長さ（秒）。動画の部品と同じ計算（読み上げの長さ・場面の秒数）。部品がまだ読めていない・動画のデータが無いときは 0
+function vThumbVideoSec(){
+  const KV=window.KessanViz, o=vidLoadSaved();
+  if(!KV || !KV.tse || typeof KV.tse.seconds!=='function' || !o || !o.data) return 0;
+  try{ return KV.tse.seconds(o.data, o.settings||null)||0; }catch(e){ return 0; }
+}
+function vThumbPillLabel(){ const t=vThumbDurText(vThumbVideoSec()); return (t||'動画')+'で東証振り返り'; }
 const VTHUMB = {
   maxChars:  5,      // 文字サイズの上限＝全角この文字数ぶんの幅（小さいほど上限が下がる）
   maxCharsMid3: 4,   // 3段構成の中央（白帯）だけの上限。少ない＝大きく表示できる
@@ -2122,13 +2143,17 @@ function vThumbConfirm(){
   return !warn.length || confirm(warn.join('\n')+'\n\nこのまま書き出しますか？（③動画 の縦サムネの欄で直せます）');
 }
 function slideVThumb(key, o){
+  // 東証版の縦動画のサムネ（9:16）は、丸いラベル「〇秒で東証振り返り」と日付を 3:4 の中に置く（2026-12-18）
+  if(!o && (key||'916')==='916') o={ pill:vThumbPillLabel() };
   const sz = VTHUMB_SIZES[key] || VTHUMB_SIZES['916'];
   const W = sz.w, H = sz.h;
   const n = (o&&o.n) || vThumbBandCount();
   const ratios = (n===2 ? VTHUMB.ratios2 : VTHUMB.ratios3);
   // 上部バーは画像の上端、下部バーは下端に配置し、その間は帯（本文）で全面を埋める。
   // 黒はバーの範囲と黒帯だけに限定し、余った黒地（帯の上下の余白）は作らない。
-  const headH = (o&&o.pill) ? 0 : VTHUMB.headH;   // 丸いラベルのときは上のバーを出さない（日付はラベルと同じ段に）
+  // 丸いラベルのとき：画像投稿（全体が見える）は上のバーを出さない。9:16 は 3:4 に切られる前提なので上のバーは黒いまま残し、字は出さない（日付はラベルと同じ段に）
+  const P = (o&&o.pill&&H===VTHUMB_SIZES['916'].h) ? VTHUMB_PILL_V : VTHUMB_PILL;
+  const headH = (o&&o.pill&&P===VTHUMB_PILL) ? 0 : VTHUMB.headH;
   const bodyH = H-headH-VTHUMB.footH;
   const heights = ratios.map(r=>Math.round(bodyH*r));
   heights[heights.length-1] = bodyH - heights.slice(0,-1).reduce((a,b)=>a+b,0);
@@ -2139,8 +2164,8 @@ function slideVThumb(key, o){
   const lh = (n===2 ? VTHUMB.lineHeight2 : VTHUMB.lineHeight);
   // 2段構成の文字は、画像の中央の 3:4 の範囲に収める（4:5 は画像より範囲が広いのでバーの内側まで）
   // 丸いラベルがあるときは、上段の字をラベルの下から置く（pillOff＝画像の上端からラベルの下までの詰め）
-  const pillOff = (o&&o.pill) ? VTHUMB_PILL.top+VTHUMB_PILL.h+VTHUMB_PILL.gap : 0;
-  const safeTop = Math.max(headH+pillOff, Math.round((H-W*VTHUMB.safeRatio2)/2));
+  const pillBot = (o&&o.pill) ? P.top+P.h+P.gap : 0;   // 画像の上端からラベルの下まで
+  const safeTop = Math.max(headH, pillBot, Math.round((H-W*VTHUMB.safeRatio2)/2));
   const safeBot = Math.min(H-VTHUMB.footH, H-Math.round((H-W*VTHUMB.safeRatio2)/2));
   const border = headH+heights[0];   // 1段目と2段目の境目
   const bands = texts.map((t,i)=>{
@@ -2152,7 +2177,7 @@ function slideVThumb(key, o){
     // 上限（＝1文字あたりの最大幅）。2段構成は全段、3段構成は中央（白帯）だけゆるめて大きく見せる
     const mc = n===2 ? VTHUMB.maxChars2 : (i===1 ? VTHUMB.maxCharsMid3 : VTHUMB.maxChars);
     const safeH = i===0 ? border-safeTop : safeBot-border;
-    const off3 = (n!==2 && i===0) ? pillOff : 0;   // 3段構成の1段目：ラベルの下の残りに字を置く
+    const off3 = (n!==2 && i===0) ? Math.max(0, pillBot-headH) : 0;   // 3段構成の1段目：ラベルの下の残りに字を置く
     const sizes = vThumbLineSizes(lines, usable, n===2 ? safeH-padY : heights[i]-off3, lh, mc, n===2 ? 1 : 0, weight);
     if(n!==2 && off3) return vThumbBand(lines, sizes, weight, heights[i], st.bg, st.color, 'flex-start', off3+Math.max(0,Math.round((heights[i]-off3-sizes.reduce((a,f)=>a+f*lh,0))/2)), lh);
     if(n!==2) return vThumbBand(lines, sizes, weight, heights[i], st.bg, st.color, aligns[i], 0, lh);
@@ -2160,8 +2185,7 @@ function slideVThumb(key, o){
     const shift = Math.round(Math.max(0,...sizes)*VTHUMB.inkShift2);
     return vThumbBand(lines, sizes, weight, heights[i], st.bg, st.color, aligns[i], i===0 ? margin+shift : margin-shift, lh);
   }).join('');
-  const inner = `${headH?vThumbHeader(o):''}${bands}${vThumbFooter(o)}`;
-  const P=VTHUMB_PILL;
+  const inner = `${headH ? ((o&&o.pill) ? `<div style="height:${headH}px;background:#000;"></div>` : vThumbHeader(o)) : ''}${bands}${vThumbFooter(o)}`;
   const pill = (o&&o.pill) ? `<div style="position:absolute;left:${VTHUMB.paddingX}px;right:${VTHUMB.paddingX}px;top:${P.top}px;height:${P.h}px;z-index:7;display:flex;align-items:center;justify-content:space-between;gap:20px;font-family:'Noto Sans JP',sans-serif;">
     <div style="box-sizing:border-box;height:${P.h}px;color:#fff;border:${P.bd}px solid #fff;font-size:${P.fs}px;font-weight:900;line-height:1;padding:${P.padY}px ${P.padX}px;border-radius:999px;white-space:nowrap;">${esc(o.pill)}</div>
     <div style="font-size:${P.dateFs}px;font-weight:700;color:#fff;line-height:1;white-space:nowrap;">${esc(o.date||vThumbDateLabel())}</div>
@@ -2212,6 +2236,8 @@ function renderVThumbPreview(){
   if(wrap) wrap.style.display='block';
   area.style.cssText=`position:relative;overflow:hidden;border:1px solid var(--border);border-radius:6px;width:${w}px;height:${h}px;cursor:pointer;`;
   area.innerHTML=`<div style="position:absolute;top:0;left:0;width:${sz.w}px;height:${sz.h}px;transform:scale(${scale});transform-origin:top left;pointer-events:none;">${slideVThumb(key)}</div>`;
+  // 9:16 のラベルの秒数は動画の部品で計算する。部品がまだ読めていなければ読んでから描き直す
+  if(key==='916' && !(window.KessanViz&&window.KessanViz.tse) && vidLoadSaved() && !renderVThumbPreview.loading){ renderVThumbPreview.loading=true; vidLoadLib().then(()=>renderVThumbPreview()).catch(()=>{}); }
 }
 
 // ratioId：サイズを選ぶ欄（全自動版の ④SNS は snsVThumbRatio）。statusId：結果を出す場所
@@ -4687,7 +4713,7 @@ function ssgSyncBoot(){
 
 const VID_KEY = SSG_PREFIX + 'video';
 const VID_SCRIPT = 'assets/kessan-viz.js';
-const VID_SCRIPT_VER = '156dfe0bf1';   // 部品の版。kessan-visualizer の npm run to-tse がバンドルの中身から書き換える（変わったときだけブラウザが取り直す）
+const VID_SCRIPT_VER = 'ce31cdf174';   // 部品の版。kessan-visualizer の npm run to-tse がバンドルの中身から書き換える（変わったときだけブラウザが取り直す）
 let vidHandle = null;
 function vidStatus(msg){ const el=document.getElementById('vidStatus'); if(el) el.textContent=msg||''; }
 function vidLoadSaved(){ try{ return JSON.parse(localStorage.getItem(VID_KEY)||'null'); }catch(e){ return null; } }
@@ -4913,7 +4939,7 @@ async function vidMountNow(force){
       if(!res.ok||!d.ok) throw new Error(d.error||('文字起こしに失敗しました（HTTP '+res.status+'）'));
       return { words:d.words||[] };
     },
-    onChange:(st)=>{ const o=vidLoadSaved()||{}; o.settings=st; vidSave(o); },
+    onChange:(st)=>{ const o=vidLoadSaved()||{}; o.settings=st; vidSave(o); try{ renderVThumbPreview(); }catch(e){} },   // 縦サムネのラベルの秒数（動画の長さ）も描き直す
     // ⚙ 設定の BGM で選んだ曲（部品は、BGM がまだ無ければ最初に自動で取り込み、動画の全体にループで流す）
     importBgm: ssgBgmImport,
     exportEl:document.getElementById('vidExportSlot'),   // MP4 の書き出しボタンは ④SNS に置く（横・縦に分けて、サムネのボタンと同じ見た目）
@@ -4931,7 +4957,7 @@ async function vidMountNow(force){
 // 動画に入れたサムネ（横・縦）の元になる文言。これが変わったら、動画のサムネ画像を作り直す
 let vidThumbSigUsed=null;
 function vidThumbSig(){
-  try{ return JSON.stringify([((document.getElementById('thumbInput')||{}).value||'').trim(), vThumbBandCount(), vThumbTexts(), vThumbDateLabel()]); }catch(e){ return null; }
+  try{ return JSON.stringify([((document.getElementById('thumbInput')||{}).value||'').trim(), vThumbBandCount(), vThumbTexts(), vThumbDateLabel(), vThumbPillLabel()]); }catch(e){ return null; }   // ラベルの秒数（読み上げを作り直すと変わる）も
 }
 // サムネの文言が動画に入れたときから変わっていれば、動画を読み直してサムネ画像を作り直す（保存してある動画のデータ・音声はそのまま。AI・読み上げは呼ばない）
 function vidEnsureThumbs(){
