@@ -837,12 +837,23 @@ function usThumbReset(){
   if(usVidHandle) usVidMount(true).catch(e => usVidStatus('❌ ' + e.message, 'error'));
   else usThumbPreview();
 }
+// 縦サムネのラベル「〇秒で米国株振り返り」（2026-12-18 すみぽん。東証版と同じく、3:4 の中の左上に丸いラベル、同じ段の右に日付）。
+// 秒数は動画の長さ（動画の部品の計算。プレビューと同じく仮のまとめも入れて数える）を、東証版の vThumbDurText と同じ決まりで表す
+function usVThumbPill(){
+  const KV = window.KessanViz, o = usVidLoad();
+  let sec = 0;
+  if(KV && KV.tse && typeof KV.tse.seconds === 'function' && o && o.data){ try{ sec = KV.tse.seconds(usSummaryFallback(Object.assign({}, o.data)), o.settings || null) || 0; }catch(e){} }
+  const t = typeof vThumbDurText === 'function' ? vThumbDurText(sec) : '';
+  return (t || '動画') + 'で米国株振り返り';
+}
+let usVThumbPillUsed = '', usVThumbPillTimer = null;
 // 縦サムネ（9:16・2段構成）を 1080×1920 の画像に。東証版の縦型サムネの描き方（slideVThumb）を、米国版の文言・日付で使う
 async function usVThumbImage(texts, date){
   if(!texts.some(Boolean) || typeof slideVThumb !== 'function') return null;
   const box = document.getElementById('renderTarget'); if(!box) return null;
   const m = String(date || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
-  box.innerHTML = slideVThumb('916', { n: 2, texts, date: m ? `${+m[1]}.${+m[2]}.${+m[3]}` : '', label: '米国マーケット速報' });
+  usVThumbPillUsed = usVThumbPill();
+  box.innerHTML = slideVThumb('916', { n: 2, texts, date: m ? `${+m[1]}.${+m[2]}.${+m[3]}` : '', pill: usVThumbPillUsed });
   await new Promise(r => setTimeout(r, 200));
   try{
     const c = await html2canvas(box.querySelector('.slide'), { width: 1080, height: 1920, scale: 1, useCORS: true, allowTaint: true, backgroundColor: '#000000', logging: false });
@@ -902,7 +913,12 @@ async function usVidMountNow(force){
       if(!res.ok || !d.ok) throw new Error(d.error || ('文字起こしに失敗しました（HTTP ' + res.status + '）'));
       return { words: d.words || [] };
     },
-    onChange: (st) => { const o = usVidLoad() || {}; o.settings = st; usVidSave(o); },
+    onChange: (st) => {
+      const o = usVidLoad() || {}; o.settings = st; usVidSave(o);
+      // 読み上げを作り直して動画の長さが変わり、縦サムネのラベルの秒数が変わったら、サムネを作り直す（書き出す縦サムネも新しい秒数に）
+      clearTimeout(usVThumbPillTimer);
+      usVThumbPillTimer = setTimeout(() => { if(usVidHandle && usVThumbPill() !== usVThumbPillUsed) usVidMount(true).catch(() => {}); }, 1500);
+    },
     importBgm: typeof ssgBgmImport === 'function' ? ssgBgmImport : null,
     voiceCalls: 1,   // 読み上げは1回でまとめて作る（2026-12-12 すみぽん「米国版は一回で全部つくって。そんなに長い音声にならん」。前は2回に分けていた）
     exportEl: document.getElementById('usVidExport'),
