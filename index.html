@@ -64,6 +64,7 @@
 })();
 </script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/lamejs/1.2.1/lame.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <script src="assets/ssg-core.js"></script>
@@ -700,6 +701,11 @@ Appier G|4180|818|+96|+13.30%
         Array.from(src.options).forEach((o,i)=>{ const n=document.createElement('option'); n.value=o.value; n.textContent=i===0?'自動（テキストモデルの設定に従う）':o.textContent; dst.appendChild(n); }); })();</script>
       <p class="set-note">③動画の冒頭の一言とまとめを作る AI だけを変えます（ほかの工程はテキストモデルのまま）。選んだモデルがだめなときは自動の並びで作ります。</p>
     </div>
+    <!-- 動画の最後の「noteのご案内」（2026-12-18 すみぽん）。共通の欄は米国版の ⚙設定 と同じ値。中身は ntSetRender -->
+    <div class="set-sec">
+      <div class="auto-row"><strong class="set-h">noteの案内（動画の最後のスライド）</strong></div>
+      <div id="ntSet_jp"></div>
+    </div>
     <div class="set-sec">
       <div class="auto-row"><strong class="set-h">固定ハッシュタグ</strong>
         <input id="autoFixedHashtags" type="text" placeholder="例：#株式投資 #日本株" style="flex:1;min-width:180px;background:var(--bg);border:1px solid var(--border);color:var(--text);padding:4px 6px;border-radius:5px;font-size:12px;">
@@ -1218,6 +1224,8 @@ Appier G|4180|818|+96|+13.30%
       声 <select id="usTtsVoice2" style="background:var(--bg);border:1px solid var(--border);color:var(--text);padding:4px 6px;border-radius:5px;font-size:12px;min-height:32px;"></select>
       音声モデル <select id="usTtsModel2" style="background:var(--bg);border:1px solid var(--border);color:var(--text);padding:4px 6px;border-radius:5px;font-size:12px;min-height:32px;"></select></div>
     <p>動画の読み上げ（③動画の「音声生成」）に使う声と音声モデルです。③動画の上にも同じ欄があります。東証版の ⚙設定 の「声」「モデル」と同じ1つの設定で、どちらで変えても両方に反映されます。</p>
+    <div class="auto-row" style="margin-top:8px;"><strong>noteの案内（動画の最後のスライド）</strong></div>
+    <div id="ntSet_us"></div>
     <div style="border-top:1px solid var(--border);margin-top:8px;padding-top:8px;">
       <div class="auto-row"><strong>サーバー保存</strong>
         <button class="btn-mini" onclick="usSyncList()" title="一覧を取り直す">↻</button>
@@ -1976,7 +1984,7 @@ function vThumbDurText(sec){
 function vThumbVideoSec(){
   const KV=window.KessanViz, o=vidLoadSaved();
   if(!KV || !KV.tse || typeof KV.tse.seconds!=='function' || !o || !o.data) return 0;
-  try{ return KV.tse.seconds(o.data, o.settings||null)||0; }catch(e){ return 0; }
+  try{ return KV.tse.seconds(o.data, ntForSeconds(o.settings||null,'jp'))||0; }catch(e){ return 0; }
 }
 function vThumbPillLabel(){ const t=vThumbDurText(vThumbVideoSec()); return (t||'動画')+'で東証振り返り'; }
 const VTHUMB = {
@@ -4714,7 +4722,7 @@ function ssgSyncBoot(){
 
 const VID_KEY = SSG_PREFIX + 'video';
 const VID_SCRIPT = 'assets/kessan-viz.js';
-const VID_SCRIPT_VER = 'ce31cdf174';   // 部品の版。kessan-visualizer の npm run to-tse がバンドルの中身から書き換える（変わったときだけブラウザが取り直す）
+const VID_SCRIPT_VER = 'c6b860534d';   // 部品の版。kessan-visualizer の npm run to-tse がバンドルの中身から書き換える（変わったときだけブラウザが取り直す）
 let vidHandle = null;
 function vidStatus(msg){ const el=document.getElementById('vidStatus'); if(el) el.textContent=msg||''; }
 function vidLoadSaved(){ try{ return JSON.parse(localStorage.getItem(VID_KEY)||'null'); }catch(e){ return null; } }
@@ -4909,6 +4917,68 @@ function vidQueue(fn){
   vidMountQ=p.catch(()=>{});
   return p;
 }
+// ===== 動画の最後の「noteのご案内」（2026-12-18 すみぽん）=====
+// 共通（東証・米国で同じ値）と、東証・米国それぞれの欄（空なら共通）。この端末だけに置く（ssg_ で始めない＝サーバー保存の読み込みで消えない）
+const NT_KEY='ssgnote_promo';
+const NT_DEF={title:'noteで｜個別銘柄を深掘り',sub:'業績・事業の強み・株価の動きを分析',cap:'詳細はQRコードから',url:'https://note.com/sumikko_money/n/n0bec2232968b',script:'noteでは、個別銘柄の下値余地や今後の株価シナリオを分析しています。詳しくはプロフィールのリンク、またはQRコードからどうぞ。'};
+function ntStore(){ try{ const o=JSON.parse(localStorage.getItem(NT_KEY)||'null'); return o&&typeof o==='object'?o:{}; }catch(e){ return {}; } }
+// market：'jp'（東証）／'us'（米国）
+function ntConf(market){
+  const o=ntStore(), c=o.common||{}, m=o[market]||{}, v=x=>String(x??'').trim();
+  const pick=(k)=>v(m[k])||v(c[k])||NT_DEF[k];
+  return { title:v(c.title)||NT_DEF.title, sub:v(c.sub)||NT_DEF.sub, caption:pick('cap'), url:pick('url'), script:pick('script') };
+}
+function ntSetRender(){
+  const o=ntStore();
+  const row=(grp,k,label,area,ph)=>{
+    const val=((o[grp]||{})[k]??(grp==='common'?NT_DEF[k]:''));
+    const st='flex:1;min-width:180px;background:var(--bg);border:1px solid var(--border);color:var(--text);padding:4px 6px;border-radius:5px;font-size:12px;';
+    const inp=area?`<textarea data-ntg="${grp}" data-ntk="${k}" rows="3" style="${st}width:100%;" placeholder="${esc(ph||'')}" oninput="ntSetSave(this)">${esc(val)}</textarea>`
+      :`<input type="text" data-ntg="${grp}" data-ntk="${k}" value="${esc(val)}" placeholder="${esc(ph||'')}" style="${st}" oninput="ntSetSave(this)">`;
+    return `<div class="auto-row" style="margin-top:4px;align-items:flex-start;"><span style="min-width:9em;font-size:12px;">${label}</span>${inp}</div>`;
+  };
+  const common=['<div style="font-size:12px;font-weight:bold;margin-top:6px;">共通（東証・米国）</div>',row('common','title','見出し',false,'「｜」で行を分けます'),row('common','sub','説明（見出しの下）'),row('common','cap','QRコードの下の文言'),row('common','url','QRコードのURL'),row('common','script','台本（読み上げ）',true)].join('');
+  const own=(m,n)=>[`<div style="font-size:12px;font-weight:bold;margin-top:8px;">${n}だけ（空なら共通）</div>`,row(m,'cap','QRコードの下の文言',false,'空なら共通'),row(m,'url','QRコードのURL',false,'空なら共通'),row(m,'script','台本（読み上げ）',true,'空なら共通')].join('');
+  const note='<p class="set-note" style="font-size:12px;color:var(--muted);margin:4px 0 0;">動画のまとめの次に出します（画像投稿には入れません）。台本を変えたら、③動画でその場面の音声を作り直してください。</p>';
+  for(const m of ['jp','us']){ const box=document.getElementById('ntSet_'+m); if(!box) continue; if(box.contains(document.activeElement)) continue; box.innerHTML=common+own(m,m==='jp'?'東証':'米国')+note; }
+}
+let ntSetTimer=null;
+function ntSetSave(el){
+  const o=ntStore(), g=el.dataset.ntg, k=el.dataset.ntk;
+  o[g]=Object.assign({}, o[g]||{}, {[k]:el.value});
+  try{ localStorage.setItem(NT_KEY, JSON.stringify(o)); }catch(e){}
+  ntSetRender();   // もう片方（東証／米国）の共通の欄にも入れる（いま入力中の欄は描き直さない）
+  // 開いている動画にも入れる（少し待ってまとめて）
+  clearTimeout(ntSetTimer);
+  ntSetTimer=setTimeout(()=>{ try{ if(vidHandle) vidMount(true); }catch(e){} try{ if(typeof usVidHandle!=='undefined'&&usVidHandle) usVidMount(true).catch(()=>{}); }catch(e){} }, 800);
+}
+// QR（data URL）。URL ごとに1回だけ作る
+const _ntQr={};
+function ntQr(url){
+  if(_ntQr[url]) return _ntQr[url];
+  return _ntQr[url]=new Promise((res)=>{
+    if(typeof QRCode==='undefined'){ res(null); return; }
+    const box=document.createElement('div'); box.style.cssText='position:fixed;left:-9999px;top:0;'; document.body.appendChild(box);
+    try{ new QRCode(box,{text:url,width:400,height:400,colorDark:'#1e3a5f',colorLight:'#ffffff',correctLevel:QRCode.CorrectLevel.M}); }catch(e){ box.remove(); res(null); return; }
+    const done=()=>{ const src=box.querySelector('canvas')||box.querySelector('img'); let du=null;
+      try{ if(src){ const c=document.createElement('canvas'); c.width=c.height=400; c.getContext('2d').drawImage(src,0,0,400,400); du=c.toDataURL('image/png'); } }catch(e){}
+      box.remove(); res(du); };
+    const im=box.querySelector('img'); if(im&&!im.complete){ im.onload=done; im.onerror=done; } else setTimeout(done,60);
+  }).then(du=>{ if(!du) delete _ntQr[url]; return du; });
+}
+// 動画の設定に note の案内（文言・QR・台本）を入れる。台本が変わったときだけ音声の長さを消す（③動画で作り直す）
+async function ntApplyTse(st, market){
+  const nt=ntConf(market), base=st||{}, nar=base.narration||{}, cur=nar.note;
+  const note=cur&&String(cur.text||'').trim()===nt.script?cur:{text:nt.script,seconds:null};
+  return Object.assign({}, base, { note_promo:{ title:nt.title, sub:nt.sub, caption:nt.caption, qr:await ntQr(nt.url) }, narration:Object.assign({}, nar, { note }) });
+}
+// 動画の長さを数えるだけのとき（縦サムネのラベル）。QR がまだ無くても場面があるものとして数える
+function ntForSeconds(st, market){
+  const nt=ntConf(market), base=st||{}, nar=base.narration||{}, cur=nar.note;
+  const note=cur&&String(cur.text||'').trim()===nt.script?cur:{text:nt.script,seconds:null};
+  return Object.assign({}, base, { note_promo:Object.assign({}, base.note_promo||{}, { qr:(base.note_promo&&base.note_promo.qr)||'x' }), narration:Object.assign({}, nar, { note }) });
+}
+document.addEventListener('DOMContentLoaded', ()=>{ try{ ntSetRender(); }catch(e){} });
 function vidMount(force){ return vidQueue(()=>vidMountNow(force)); }
 async function vidMountNow(force){
   const saved=vidLoadSaved();
@@ -4922,7 +4992,7 @@ async function vidMountNow(force){
   const voice=()=>(document.getElementById('autoTtsVoice')||{}).value||'Erinome';
   const model=()=>(document.getElementById('autoTtsModel')||{}).value||undefined;
   const props={
-    data, settings:saved.settings||null, namespace:data.date,
+    data, settings:await ntApplyTse(saved.settings||null,'jp'), namespace:data.date,
     controlsEl:document.getElementById('vidControls'),
     tts:(t)=>{ vidCallRecord(t); return KV.tse.fetchTts('/api/tts', voice(), model())(t); },   // どの場面が同じ1本か覚える（✂ を1本ずつ入れるため）
     audioStore:vidAudioStore(`tse/${data.date}`),   // ✂ 頭・尻の雑音：保存してある音声に、読むときに入れる（毎回新しく渡して読み直させる）

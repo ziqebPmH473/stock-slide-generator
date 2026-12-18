@@ -842,7 +842,7 @@ function usThumbReset(){
 function usVThumbPill(){
   const KV = window.KessanViz, o = usVidLoad();
   let sec = 0;
-  if(KV && KV.tse && typeof KV.tse.seconds === 'function' && o && o.data){ try{ sec = KV.tse.seconds(usSummaryFallback(Object.assign({}, o.data)), o.settings || null) || 0; }catch(e){} }
+  if(KV && KV.tse && typeof KV.tse.seconds === 'function' && o && o.data){ try{ sec = KV.tse.seconds(usSummaryFallback(Object.assign({}, o.data)), ntForSeconds(o.settings || null, 'us')) || 0; }catch(e){} }
   const t = typeof vThumbDurText === 'function' ? vThumbDurText(sec) : '';
   return (t || '動画') + 'で米国株振り返り';
 }
@@ -904,7 +904,7 @@ async function usVidMountNow(force){
   const voice = () => (document.getElementById('autoTtsVoice') || {}).value || 'Erinome';
   const model = () => (document.getElementById('autoTtsModel') || {}).value || undefined;
   const props = {
-    data, settings: saved.settings || null, namespace: 'us-' + data.date,
+    data, settings: await ntApplyTse(saved.settings || null, 'us'), namespace: 'us-' + data.date,   // 最後の note の案内（index.html の ntApplyTse）
     controlsEl: document.getElementById('usVidControls'),
     tts: (t) => KV.tse.fetchTts('/api/tts', voice(), model())(t),
     transcribe: async (blob) => {
