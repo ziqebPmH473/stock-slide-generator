@@ -380,6 +380,31 @@ async function mcapFallback(rows, env, key, errors) {
 
 // 秒 → ニューヨークの日付
 const nyDate = (sec) => tzDate(sec, "America/New_York");
+// YYYY-MM-DD に日数を足す
+const addDays = (d, n) => { const t = new Date(d + "T00:00:00Z"); t.setUTCDate(t.getUTCDate() + n); return t.toISOString().slice(0, 10); };
+
+// 値上がり・値下がりの上位（Yahoo）の決算日時（earningsTimestamp）で、決算日と寄り前／引け後を直す（2026-12-18 すみぽん
+// 「前日引け後の決算が要因と書いてるナイキが決算一覧ではなく個別ニュースに出る」。Finnhub はナイキの決算日を 12/16 と間違えていて
+// （本当は 12/17 の引け後）、正しい日付の Nasdaq は HTTP 520 で取れず、対象日 12/18 の決算の候補に入っていなかった）。
+// 返すのは { ティッカー: { date, hour: bmo|amc|dmh, mcap, name } }（決算日時が前日か当日のものだけ）
+async function yahooEarnTimes(prev, target, errors) {
+  const out = {};
+  const hm = (sec) => { const p = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", hour: "numeric", minute: "numeric", hourCycle: "h23" }).formatToParts(new Date(sec * 1000)); const g = (t) => Number((p.find((x) => x.type === t) || {}).value || 0); return g("hour") * 60 + g("minute"); };
+  const res = await Promise.all(["day_gainers", "day_losers"].map((id) =>
+    getJson(`${YH}/v1/finance/screener/predefined/saved?scrIds=${id}&count=100`).catch((e) => { errors.push(`Yahoo の決算日時（${id}）：${errMsg(e)}`); return null; })));
+  for (const d of res) {
+    const qs = (d && d.finance && d.finance.result && d.finance.result[0] && d.finance.result[0].quotes) || [];
+    for (const q of qs) {
+      const t = num(q.earningsTimestamp);
+      if (!q.symbol || t === null || q.quoteType !== "EQUITY") continue;
+      const date = nyDate(t);
+      if (date !== prev && date !== target) continue;
+      const m = hm(t);
+      out[String(q.symbol).toUpperCase()] = { date, hour: m < 9 * 60 + 30 ? "bmo" : m >= 16 * 60 ? "amc" : "dmh", mcap: num(q.marketCap), name: q.longName || q.shortName || "" };
+    }
+  }
+  return out;
+}
 
 // 公式の終値（日足）を20銘柄ずつまとめて取る（Yahoo の spark）。{ CSCO: [{date, close}], ... }
 async function yahooSparkDaily(symbols) {
@@ -417,10 +442,12 @@ async function partEarnings({ target, prev, env, must, minCap, max, th }) {
   const errors = [];
   const key = env.FINNHUB_API_KEY || "";
   const nqFailed = new Set();   // Nasdaq が取れなかった日（時価総額を Finnhub で補う）
-  const [nqT, nqP, fh] = await Promise.all([
+  const [nqT, nqP, fh, yh] = await Promise.all([
     nasdaqDay(target).catch((e) => { errors.push(`Nasdaq（${target}）：${errMsg(e)}`); nqFailed.add(target); return []; }),
     prev ? nasdaqDay(prev).catch((e) => { errors.push(`Nasdaq（${prev}）：${errMsg(e)}`); nqFailed.add(prev); return []; }) : [],
-    key ? finnhubRange(prev || target, target, key).catch((e) => { errors.push(`Finnhub：${errMsg(e)}`); return null; }) : null,
+    // Finnhub の決算日が数日ずれていることがあるので、前後4日を取って Yahoo の決算日時で直す（yahooEarnTimes）
+    key ? finnhubRange(addDays(prev || target, -4), addDays(target, 4), key).catch((e) => { errors.push(`Finnhub：${errMsg(e)}`); return null; }) : null,
+    yahooEarnTimes(prev, target, errors).catch(() => ({})),
   ]);
   if (!key) errors.push("FINNHUB_API_KEY が未設定です（売上の予想・実績と EPS の実績が入りません。EPS の予想は Nasdaq の値）");
 
@@ -431,15 +458,31 @@ async function partEarnings({ target, prev, env, must, minCap, max, th }) {
     if (!k) return;
     const cur = rows.get(k) || { symbol: k };
     for (const [f, v] of Object.entries(r)) if (v !== null && v !== undefined && v !== "" && (cur[f] === undefined || cur[f] === null || cur[f] === "" || src === "finnhub")) cur[f] = v;
-    if (src === "nasdaq") { cur.mcap = r.mcap; if (r.name) cur.name = r.name; if (!cur.hour && r.hour) cur.hour = r.hour; }
+    if (src === "nasdaq") { cur.mcap = r.mcap; if (r.name) cur.name = r.name; if (!cur.hour && r.hour) cur.hour = r.hour; cur.nqDate = r.date; }
     rows.set(k, cur);
   };
   for (const r of [...nqP, ...nqT]) add(r, "nasdaq");
   if (fh) for (const r of fh) {
     const ex = rows.get(r.symbol);
+    // 前後4日のうち、Nasdaq か Yahoo で前日・当日と分かっている銘柄は、その日以外の Finnhub の行（前の期・次の期）を使わない
+    if (ex && ex.nqDate && ex.nqDate !== r.date) continue;
+    if (yh[r.symbol] && ex && ex.date === yh[r.symbol].date && r.date !== ex.date) continue;
     // Finnhub と Nasdaq の日付が違うものは Finnhub に合わせる。発表の時間は Finnhub を優先（無ければ Nasdaq）
     add({ ...r, hour: r.hour || (ex && ex.hour) || "" }, "finnhub");
   }
+  // 決算日と寄り前／引け後は、Yahoo の決算日時があればそれに合わせる（Finnhub の日付の間違いを直す）。
+  // Yahoo にしか無い銘柄も入れる（予想・実績は無い。実績は AI が会社の発表から拾う）
+  const fixed = [];
+  for (const [sym, y] of Object.entries(yh || {})) {
+    const cur = rows.get(sym) || { symbol: sym };
+    if (cur.date && cur.date !== y.date) fixed.push(`${sym}（${cur.date} → ${y.date}${y.hour === "amc" ? " 引け後" : y.hour === "bmo" ? " 寄り前" : ""}）`);
+    if (cur.date !== y.date) { cur.epsActual = null; cur.revenueActual = null; }   // 日付が違う行の実績は別の期のもの
+    cur.date = y.date; cur.hour = y.hour; cur.yhDate = y.date;
+    if ((cur.mcap === null || cur.mcap === undefined) && y.mcap !== null) cur.mcap = y.mcap;
+    if (!cur.name && y.name) cur.name = y.name;
+    rows.set(sym, cur);
+  }
+  if (fixed.length) errors.push(`決算日を Yahoo の決算日時で直しました：${fixed.join("・")}`);
   const timing = (r) => {
     if (r.date === prev && r.hour === "amc") return "reacted";          // 前日の引け後 → 当日の値動き
     if (r.date === target && r.hour === "amc") return "afterhours";     // 当日の引け後 → 時間外
@@ -485,7 +528,8 @@ async function partEarnings({ target, prev, env, must, minCap, max, th }) {
     const rev = weatherOf(num(r.revenueActual), num(r.revenueEstimate), "rev", th);
     const row = {
       symbol: r.symbol, name: noShareClass(r.name || p.name), mcap: r.mcap ?? null, reportDate: r.date, hour: r.hour || "",
-      session: r.session, hourUnknown: !r.hour, must: r.must,   // hourUnknown：寄り前か引け後か分からない（Finnhub が無いとき）
+      session: r.session, hourUnknown: !r.hour, must: r.must,
+      dateConfirmed: r.yhDate === r.date || r.nqDate === r.date,   // 決算日を Yahoo か Nasdaq でも確かめた（Finnhub だけではない）   // hourUnknown：寄り前か引け後か分からない（Finnhub が無いとき）
       eps: { estimate: num(r.epsEstimate), actual: num(r.epsActual), ...eps },
       revenue: { estimate: num(r.revenueEstimate), actual: num(r.revenueActual), ...rev },
       guidance: null,   // AI がニュースから判定する（方針どおり）

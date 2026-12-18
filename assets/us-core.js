@@ -147,16 +147,16 @@ function usEarnMove(r){ return r.session === 'afterhours' && r.afterPct !== null
 //   2. 決算の数字（EPS か売上の実績）があり、時価総額が「大型」以上か値動きが ±「決算の値動き」％以上 … 値動きの大きい順
 //   3. 決算の数字があるほかの銘柄 … 時価総額の大きい順
 //   決算の数字（EPS・売上の実績）がまだ無い銘柄は載せない（必ず載せる銘柄は除く。2026-12-18 すみぽん）。
-//   ただし前日の引け後・当日の寄り前の決算（session が reacted）は発表済みなので、Finnhub に実績がまだ無くても数字があるものとして扱う
-//   （実績は AI が会社の発表から拾う。2026-12-18 すみぽん「前日引け後の決算が要因のナイキが決算一覧ではなく個別ニュースに出る」。
-//   Finnhub の実績が空で外れ、個別株ニュースの候補に回っていた）。外すのは当日の引け後で、取得した時点で数字が無いものだけ
+//   ただし前日の引け後・当日の寄り前の決算（session が reacted）で、決算日を Yahoo か Nasdaq でも確かめた銘柄（dateConfirmed）は発表済みなので、
+//   Finnhub に実績がまだ無くても数字があるものとして扱う（実績は AI が会社の発表から拾う。2026-12-18 すみぽん「前日引け後の決算が要因のナイキが
+//   決算一覧ではなく個別ニュースに出る」。Finnhub の決算日の間違いと実績の空で外れていた）。Finnhub の日付だけのものは、日付の間違いがあるので数字を待つ
 //   数字はツールが取った値で見る（AI の答えで載せる銘柄が変わらないように）
 // 返すのは { ティッカー: 載せる順 }
 function usEarnRank(){
   const e = US.data && US.data.earnings; if(!e || !e.rows) return {};
   const s = usSettings();
   const mv = (r) => Math.abs(usN(usEarnMove(r)) ?? 0), cap = (r) => usN(r.mcap) ?? 0;
-  const hasNum = (r) => r.session === 'reacted' || usN(r.eps && r.eps.actual) !== null || usN(r.revenue && r.revenue.actual) !== null;
+  const hasNum = (r) => (r.session === 'reacted' && r.dateConfirmed) || usN(r.eps && r.eps.actual) !== null || usN(r.revenue && r.revenue.actual) !== null;
   const big = (r) => cap(r) >= s.bigCap * 1e9 || mv(r) >= s.earnMove;
   const tier = (r) => r.must ? 0 : big(r) ? 1 : 2;
   const ok = e.rows.filter(r => r.must || hasNum(r)).sort((a, b) => (tier(a) - tier(b)) || (big(a) && big(b) ? mv(b) - mv(a) : cap(b) - cap(a)));
