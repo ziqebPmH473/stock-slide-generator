@@ -345,7 +345,7 @@ async function finnhubRange(from, to, key) {
 // Nasdaq が HTTP 520 で取れず、時価総額が無いので全部が「時価総額の下限」で外れていた）。
 // 取った値は R2 に7日とっておく（外への取得の回数の上限があるので、1回の呼び出しで新しく取るのは MCAP_NEW 件まで。売上の予想が大きい順）
 const MCAP_KEY = "common/us-mcap.json", MCAP_NEW = 20, MCAP_DAYS = 7;
-async function mcapFallback(rows, env, key, errors) {
+async function mcapFallback(rows, env, key, errors, nqFailed) {
   if (!rows.length) return;
   let cache = {}, country = null;
   try { const o = env && env.STATE ? await env.STATE.get(MCAP_KEY) : null; if (o) cache = (await o.json()) || {}; } catch (e) {}
@@ -375,11 +375,51 @@ async function mcapFallback(rows, env, key, errors) {
     const c = cache[r.symbol];
     if (c && c.mcap !== null && c.mcap !== undefined) { r.mcap = c.mcap; if (!r.name && c.name) r.name = c.name; } else unknown++;
   }
-  errors.push(`Nasdaq が取れなかったので、時価総額は Finnhub の会社情報で代わりに入れました${unknown ? `（${unknown} 件は分からず、時価総額の条件で外れています。もう一度取得すると増えます）` : ""}`);
+  if (nqFailed || unknown) errors.push(`${nqFailed ? "Nasdaq が取れなかったので、" : ""}時価総額の無い決算は Finnhub の会社情報で代わりに入れました${unknown ? `（${unknown} 件は分からず、時価総額の条件で外れています。もう一度取得すると増えます）` : ""}`);
 }
 
 // 秒 → ニューヨークの日付
 const nyDate = (sec) => tzDate(sec, "America/New_York");
+// SEC（EDGAR の全文検索）から、その日に提出された決算発表の 8-K（Item 2.02）の会社を取る（2026-12-19 すみぽん「決算日は予定じゃなく、
+// 発表された日で付けるべき」「SEC→Finnhub と Yahoo で不足を埋める」）。返すのは { ティッカー: { date: 提出日, name } }。
+// ・SEC は名乗り（「名前 メール」）の無い自動の取得を断ることがある。Cloudflare のシークレット SEC_UA があればそれで名乗る（決算ツールと同じ。
+//   メールはコードに書かない。手順は docs/setup/2026-12-19_SEC への名乗り（SEC_UA）.md）
+// ・1ページ100件（1つの提出に本文と添付があり、同じ提出が何件か並ぶ）。外への取得の回数の上限があるので1日 SEC_PAGES ページまで。
+// ・前日の分は日が変わったあと増えないので、R2 の common/sec-earn/<日付>.json にとっておく
+const SEC_PAGES = 6;
+async function secEarnDay(date, ua, env, errors) {
+  const ck = `common/sec-earn/${date}.json`;
+  try { const o = env && env.STATE ? await env.STATE.get(ck) : null; if (o) return (await o.json()) || {}; } catch (e) {}
+  const out = {};
+  let total = 0, pages = 0, complete = false;
+  for (let from = 0; pages < SEC_PAGES; from += 100) {
+    const d = await getJson(`https://efts.sec.gov/LATEST/search-index?q=${encodeURIComponent('"Item 2.02"')}&forms=8-K&dateRange=custom&startdt=${date}&enddt=${date}&from=${from}`, { "User-Agent": ua });
+    pages++;
+    const h = (d && d.hits) || {};
+    total = Number((h.total && h.total.value) ?? h.total ?? 0);
+    for (const x of h.hits || []) {
+      const v = x._source || {};
+      if (v.file_date !== date || !(v.items || []).some((i) => String(i).trim() === "2.02")) continue;
+      // display_names：「NIKE, Inc.  (NKE)  (CIK 0000320187)」。ティッカーが複数なら最初のもの
+      for (const dn of v.display_names || []) {
+        const m = String(dn).match(/^(.*?)\s*\(([A-Z0-9.\-]+)(?:,\s*[A-Z0-9.\-]+)*\)\s*\(CIK/);
+        if (m) { out[m[2].replace(/\./g, "-")] = { date, name: m[1].trim() }; break; }
+      }
+    }
+    if (from + 100 >= total || !(h.hits || []).length) { complete = true; break; }
+  }
+  if (!complete) errors.push(`SEC（${date}）：決算発表の 8-K が多く、${SEC_PAGES * 100} 件までしか見ていません`);
+  if (complete && env && env.STATE && date < nyDate(Date.now() / 1000)) await env.STATE.put(ck, JSON.stringify(out), { httpMetadata: { contentType: "application/json" } }).catch(() => {});
+  return out;
+}
+async function secEarnDays(prev, target, env, errors) {
+  const ua = (env && env.SEC_UA) || "";
+  if (!ua) errors.push("SEC_UA が未設定です（SEC への名乗り。無いと SEC に断られることがあります。手順は docs/setup の「SEC への名乗り」）");
+  const days = [prev, target].filter(Boolean);
+  const got = await Promise.all(days.map((d) => secEarnDay(d, ua || UA, env, errors).catch((e) => { errors.push(`SEC（${d}）：${errMsg(e)}`); return {}; })));
+  return Object.assign({}, ...got);
+}
+
 // 決算日時（秒）→ { earnDate: 米国東部時間の日付, earnHour: bmo|amc|dmh }
 function earnWhen(sec) {
   const p = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", hour: "numeric", minute: "numeric", hourCycle: "h23" }).formatToParts(new Date(sec * 1000));
@@ -446,49 +486,62 @@ async function partEarnings({ target, prev, env, must, minCap, max, th }) {
   const errors = [];
   const key = env.FINNHUB_API_KEY || "";
   const nqFailed = new Set();   // Nasdaq が取れなかった日（時価総額を Finnhub で補う）
-  const [nqT, nqP, fh, yh] = await Promise.all([
+  const [nqT, nqP, fh, yh, sec] = await Promise.all([
     nasdaqDay(target).catch((e) => { errors.push(`Nasdaq（${target}）：${errMsg(e)}`); nqFailed.add(target); return []; }),
     prev ? nasdaqDay(prev).catch((e) => { errors.push(`Nasdaq（${prev}）：${errMsg(e)}`); nqFailed.add(prev); return []; }) : [],
     // Finnhub の決算日が数日ずれていることがあるので、前後4日を取って Yahoo の決算日時で直す（yahooEarnTimes）
     key ? finnhubRange(addDays(prev || target, -4), addDays(target, 4), key).catch((e) => { errors.push(`Finnhub：${errMsg(e)}`); return null; }) : null,
     yahooEarnTimes(prev, target, errors).catch(() => ({})),
+    secEarnDays(prev, target, env, errors).catch((e) => { errors.push(`SEC：${errMsg(e)}`); return {}; }),
   ]);
   if (!key) errors.push("FINNHUB_API_KEY が未設定です（売上の予想・実績と EPS の実績が入りません。EPS の予想は Nasdaq の値）");
 
-  // 対象にする決算：前日の引け後・当日の寄り前（当日の値動きに出る）と、当日の引け後（時間外に出る）
-  const rows = new Map();
-  const add = (r, src) => {
-    const k = r.symbol;
-    if (!k) return;
-    const cur = rows.get(k) || { symbol: k };
-    for (const [f, v] of Object.entries(r)) if (v !== null && v !== undefined && v !== "" && (cur[f] === undefined || cur[f] === null || cur[f] === "" || src === "finnhub")) cur[f] = v;
-    if (src === "nasdaq") { cur.mcap = r.mcap; if (r.name) cur.name = r.name; if (!cur.hour && r.hour) cur.hour = r.hour; cur.nqDate = r.date; }
-    rows.set(k, cur);
-  };
-  for (const r of [...nqP, ...nqT]) add(r, "nasdaq");
-  if (fh) for (const r of fh) {
-    const ex = rows.get(r.symbol);
-    // 前後4日のうち、Nasdaq か Yahoo で前日・当日と分かっている銘柄は、その日以外の Finnhub の行（前の期・次の期）を使わない
-    if (ex && ex.nqDate && ex.nqDate !== r.date) continue;
-    if (yh[r.symbol] && ex && ex.date === yh[r.symbol].date && r.date !== ex.date) continue;
-    // Finnhub と Nasdaq の日付が違うものは Finnhub に合わせる。発表の時間は Finnhub を優先（無ければ Nasdaq）
-    add({ ...r, hour: r.hour || (ex && ex.hour) || "" }, "finnhub");
+  // 決算日は「実際に発表した日」で決める（2026-12-19 すみぽん「決算日は予定じゃなく、発表された日で付けるべき」）。
+  //   1. SEC：前日・当日に出た決算発表の 8-K（Item 2.02）の提出日（secEarnDays）
+  //   2. 足りない分を Yahoo の決算日時（値上がり・値下がり上位）→ Nasdaq の決算カレンダー → Finnhub の実績のある行で埋める
+  //   3. どれにも無く Finnhub の予定日しか無いもの（海外の会社の 6-K など）は「予定」（needCheck）。AI が会社の発表から実際の発表日と数字を埋め、
+  //      埋まらなければ決算一覧から外す（画面の usShownEarn）
+  //   寄り前／引け後は、同じ日の Yahoo → Finnhub → Nasdaq。どれも同じ日でなければ Finnhub のいつもの時間を使い、AI に確かめさせる
+  const nqBy = new Map([...nqP, ...nqT].map((r) => [r.symbol, r]));
+  const fhBy = new Map();
+  for (const r of fh || []) { if (!r.symbol) continue; if (!fhBy.has(r.symbol)) fhBy.set(r.symbol, []); fhBy.get(r.symbol).push(r); }
+  const inWin = (d) => d === prev || d === target;
+  const syms = new Set([...Object.keys(sec), ...Object.keys(yh || {}), ...nqBy.keys()]);
+  for (const [sym, a] of fhBy) if (a.some((r) => inWin(r.date))) syms.add(sym);
+  const dayDiff = (a, b) => Math.abs((Date.parse(a) - Date.parse(b)) / 864e5);
+  const rows = new Map(), fixed = [], byFrom = {};
+  for (const sym of syms) {
+    const y = yh && yh[sym], n = nqBy.get(sym), fhs = fhBy.get(sym) || [];
+    const fhIn = fhs.filter((r) => inWin(r.date));
+    let date = "", from = "";
+    if (sec[sym]) { date = sec[sym].date; from = "SEC"; }
+    else if (y) { date = y.date; from = "Yahoo"; }
+    else if (n) { date = n.date; from = "Nasdaq"; }
+    else if (fhIn.some((r) => r.epsActual !== null || r.revenueActual !== null)) { date = fhIn.find((r) => r.epsActual !== null || r.revenueActual !== null).date; from = "Finnhub"; }
+    else if (fhIn.length) { date = fhIn[0].date; from = "予定"; }
+    if (!date) continue;
+    // 予想・実績は Finnhub の、決算日にいちばん近い行（前後4日まで。同じ期の決算）
+    const f = fhs.filter((r) => dayDiff(r.date, date) <= 4).sort((a, b) => dayDiff(a.date, date) - dayDiff(b.date, date))[0] || null;
+    if (f && f.date !== date && from !== "予定") fixed.push(`${sym}（${f.date} → ${date}）`);
+    const sameHour = [y && y.date === date && y.hour, f && f.date === date && f.hour, n && n.date === date && n.hour].find(Boolean) || "";
+    const hour = sameHour || (f && f.hour) || (n && n.hour) || "";
+    const row = {
+      symbol: sym, date, hour, dateFrom: from,
+      name: (n && n.name) || (y && y.name) || (sec[sym] && sec[sym].name) || "",
+      mcap: (n && n.mcap !== null && n.mcap !== undefined) ? n.mcap : (y && y.mcap !== null && y.mcap !== undefined ? y.mcap : null),
+      epsEstimate: f && f.epsEstimate !== null ? f.epsEstimate : (n ? n.epsEstimate : null), epsActual: f ? f.epsActual : null,
+      revenueEstimate: f ? f.revenueEstimate : null, revenueActual: f ? f.revenueActual : null,
+      dateConfirmed: from !== "予定", hourConfirmed: !!sameHour,
+    };
+    // 予想が1つも無い銘柄は、天気を出せないので入れない（SEC にしか無い小さな会社など。必ず載せる銘柄は残す）
+    if (row.epsEstimate === null && row.revenueEstimate === null && !must.includes(sym)) continue;
+    byFrom[from] = (byFrom[from] || 0) + 1;
+    rows.set(sym, row);
   }
-  // 決算日と寄り前／引け後は、Yahoo の決算日時があればそれに合わせる（Finnhub の日付の間違いを直す）。
-  // Yahoo にしか無い銘柄も入れる（予想・実績は無い。実績は AI が会社の発表から拾う）
-  const fixed = [];
-  for (const [sym, y] of Object.entries(yh || {})) {
-    const cur = rows.get(sym) || { symbol: sym };
-    if (cur.date && cur.date !== y.date) fixed.push(`${sym}（${cur.date} → ${y.date}${y.hour === "amc" ? " 引け後" : y.hour === "bmo" ? " 寄り前" : ""}）`);
-    if (cur.date !== y.date) { cur.epsActual = null; cur.revenueActual = null; }   // 日付が違う行の実績は別の期のもの
-    cur.date = y.date; cur.hour = y.hour; cur.yhDate = y.date;
-    if ((cur.mcap === null || cur.mcap === undefined) && y.mcap !== null) cur.mcap = y.mcap;
-    if (!cur.name && y.name) cur.name = y.name;
-    rows.set(sym, cur);
-  }
-  if (fixed.length) errors.push(`決算日を Yahoo の決算日時で直しました：${fixed.join("・")}`);
+  if (fixed.length) errors.push(`Finnhub の予定日と違う日に発表していた決算：${fixed.slice(0, 12).join("・")}${fixed.length > 12 ? " ほか" : ""}（発表した日に直しました）`);
   const timing = (r) => {
     if (r.date === prev && r.hour === "amc") return "reacted";          // 前日の引け後 → 当日の値動き
+    if (r.date === prev && !r.hour) return "reacted";                   // 前日で時間が分からない → 当日の値動きとして入れ、AI に確かめさせる
     if (r.date === target && r.hour === "amc") return "afterhours";     // 当日の引け後 → 時間外
     if (r.date === target) return "reacted";                            // 当日の寄り前・場中・不明
     return null;                                                         // 前日の寄り前などは対象外
@@ -496,7 +549,8 @@ async function partEarnings({ target, prev, env, must, minCap, max, th }) {
   const mustSet = new Set(must);
   let list = [...rows.values()].map((r) => ({ ...r, session: timing(r), must: mustSet.has(r.symbol) })).filter((r) => r.session);
   const total = list.length;
-  if (nqFailed.size) await mcapFallback(list.filter((r) => nqFailed.has(r.date) && (r.mcap === null || r.mcap === undefined)), env, key, errors);
+  // 時価総額が無い決算（Nasdaq が取れなかった日や、Nasdaq の予定日と違う日に発表したもの）は、Finnhub の会社情報で補う
+  await mcapFallback(list.filter((r) => r.mcap === null || r.mcap === undefined), env, key, errors, nqFailed.size > 0);
   list = list.filter((r) => r.must || (r.mcap !== null && r.mcap !== undefined && r.mcap >= minCap));
   list.sort((a, b) => (b.must - a.must) || ((b.mcap || 0) - (a.mcap || 0)));
   // 日本株の ADR を外す（必ず載せる銘柄に入れたものは残す）
@@ -533,7 +587,8 @@ async function partEarnings({ target, prev, env, must, minCap, max, th }) {
     const row = {
       symbol: r.symbol, name: noShareClass(r.name || p.name), mcap: r.mcap ?? null, reportDate: r.date, hour: r.hour || "",
       session: r.session, hourUnknown: !r.hour, must: r.must,
-      dateConfirmed: r.yhDate === r.date || r.nqDate === r.date,   // 決算日を Yahoo か Nasdaq でも確かめた（Finnhub だけではない）   // hourUnknown：寄り前か引け後か分からない（Finnhub が無いとき）
+      dateFrom: r.dateFrom, dateConfirmed: r.dateConfirmed, hourConfirmed: r.hourConfirmed,
+      needCheck: !r.dateConfirmed || !r.hourConfirmed,   // 発表した日か寄り前／引け後が確かめられていない → AI が会社の発表から確かめる   // hourUnknown：寄り前か引け後か分からない（Finnhub が無いとき）
       eps: { estimate: num(r.epsEstimate), actual: num(r.epsActual), ...eps },
       revenue: { estimate: num(r.revenueEstimate), actual: num(r.revenueActual), ...rev },
       guidance: null,   // AI がニュースから判定する（方針どおり）

@@ -127,7 +127,17 @@ function usEarnRows(useAi = true){
     const gv = usN(a.guidanceValue), gc = usN(a.guidanceConsensus);
     const gOk = gv !== null && gc !== null && usSaneActual(gv, gc, gm);
     const gw = gOk ? usWeather(gv, gc, gm, th) : { weather: null, diffPct: null };
+    // 発表した日か寄り前／引け後が確かめられていない決算（needCheck。Finnhub の予定日しか無いものなど）は、AI が会社の発表から書いた
+    // 発表日（reportedDate）と時間（reportedTiming）で、ツールが入れた場面（当日の値動き／時間外）と同じか確かめる。違う・書いていなければ載せない
+    let checkOk = !r.needCheck;
+    if(r.needCheck && useAi){
+      const d = String(a.reportedDate || '').trim(), t = String(a.reportedTiming || '');
+      const amc = /引け後|after/i.test(t), d0 = US.data.prevDate, d1 = US.data.targetDate;
+      const sess = d === d0 && amc ? 'reacted' : d === d1 && amc ? 'afterhours' : d === d1 && t ? 'reacted' : null;
+      checkOk = !!sess && sess === r.session;
+    }
     return Object.assign({}, r, {
+      checkOk, reportedDate: r.needCheck ? String(a.reportedDate || '') : '', reportedTiming: r.needCheck ? String(a.reportedTiming || '') : '',
       eps, revenue: rev, nameJa: usJa(r.symbol, a.nameJa || ''), comment: a.comment || '',
       guidance: gw.weather, guidanceDiff: gw.diffPct, guidanceInfo: gOk ? { period: a.guidancePeriod || '', metric: gm === 'eps' ? 'EPS' : '売上', value: gv, consensus: gc } : null,
       guidanceSource: a.guidanceSource || '',
@@ -139,34 +149,34 @@ function usEarnRows(useAi = true){
 // 決算一覧に載せる銘柄（ツールの決まりで選んだもの）を、載せる順に
 function usPickedEarn(){ return usEarnRows().filter(r => r.picked).sort((a, b) => a.aiRank - b.aiRank); }
 // 動画・スライド・②に出す決算銘柄（2026-12-19 すみぽん「取れなかったらスライドに載せれなくないか」）：
-// usPickedEarn のうち、AI の答えを重ねたあとで売上か利益の天気（実績と予想）が1つも出せない銘柄は外す（必ず載せる銘柄は残す）。
-// AI 収集プロンプトに出す銘柄は usPickedEarn のまま（実績が無い銘柄は AI に会社の発表から拾ってもらう）
+// usPickedEarn のうち、AI の答えを重ねたあとで、売上か利益の天気（実績と予想）が1つも出せない銘柄と、
+// 発表日・時間が確かめられない銘柄（needCheck で AI が書かなかった・違った）は外す（必ず載せる銘柄は残す）。
+// AI 収集プロンプトに出す銘柄は usPickedEarn のまま（実績・発表日が無い銘柄は AI に会社の発表から拾ってもらう）
 const usHasWeather = (r) => !!((r.eps && r.eps.weather) || (r.revenue && r.revenue.weather));
-function usShownEarn(){ return usPickedEarn().filter(r => r.must || usHasWeather(r)); }
-// 外した銘柄（②の知らせ用）
-function usDroppedEarn(){ return usPickedEarn().filter(r => !r.must && !usHasWeather(r)); }
+const usEarnOk = (r) => r.must || (usHasWeather(r) && r.checkOk);
+function usShownEarn(){ return usPickedEarn().filter(usEarnOk); }
+// 外した銘柄（②の知らせ用）。why：外した理由
+function usDroppedEarn(){ return usPickedEarn().filter(r => !usEarnOk(r)).map(r => Object.assign(r, { why: !r.checkOk ? '発表日を確かめられない' : '実績が取れない' })); }
 // 値動き：当日の引け後に決算を出した銘柄は時間外、それ以外は当日
 function usEarnMove(r){ return r.session === 'afterhours' && r.afterPct !== null && r.afterPct !== undefined ? r.afterPct : r.dayPct; }
 // 決算一覧に載せる銘柄の決まり（⚙設定で変えられる。2026-12-18 すみぽん「値動きに関わらず、できるだけ多く載せる（2ページになってもよい）。
 // 決算の数字のあるもので、株価が大きく動いたもの・時価総額が大きいもので判断」）：
 //   候補（時価総額が「決算の候補」以上と、必ず載せる銘柄）を、次の順で「載せる数」（1ページ8銘柄×2まで）になるまで埋める
 //   1. 必ず載せる銘柄
-//   2. 決算の数字（EPS か売上の実績）があり、時価総額が「大型」以上か値動きが ±「決算の値動き」％以上 … 値動きの大きい順
-//   3. 決算の数字があるほかの銘柄 … 時価総額の大きい順
-//   決算の数字（EPS・売上の実績）がまだ無い銘柄は載せない（必ず載せる銘柄は除く。2026-12-18 すみぽん）。
-//   ただし前日の引け後・当日の寄り前の決算（session が reacted）で、決算日を Yahoo か Nasdaq でも確かめた銘柄（dateConfirmed）は発表済みなので、
-//   Finnhub に実績がまだ無くても数字があるものとして扱う（実績は AI が会社の発表から拾う。2026-12-18 すみぽん「前日引け後の決算が要因のナイキが
-//   決算一覧ではなく個別ニュースに出る」。Finnhub の決算日の間違いと実績の空で外れていた）。Finnhub の日付だけのものは、日付の間違いがあるので数字を待つ
-//   数字はツールが取った値で見る（AI の答えで載せる銘柄が変わらないように）
+//   2. 時価総額が「大型」以上か値動きが ±「決算の値動き」％以上 … 値動きの大きい順
+//   3. ほかの銘柄 … 時価総額の大きい順
+//   ここでは実績の有無で外さない。実績（と、確かめられていない発表日）は AI が会社の発表から埋め、埋まらなければ動画・スライドから外す
+//   （usShownEarn。2026-12-19 すみぽん「AI も埋めなかったら候補から外す」。前は Finnhub に実績が無い銘柄をここで外していて、
+//   Finnhub が決算日を間違えて実績が空のナイキが外れていた）
+//   値動き・時価総額はツールが取った値で見る（AI の答えで載せる銘柄が変わらないように）
 // 返すのは { ティッカー: 載せる順 }
 function usEarnRank(){
   const e = US.data && US.data.earnings; if(!e || !e.rows) return {};
   const s = usSettings();
   const mv = (r) => Math.abs(usN(usEarnMove(r)) ?? 0), cap = (r) => usN(r.mcap) ?? 0;
-  const hasNum = (r) => (r.session === 'reacted' && r.dateConfirmed) || usN(r.eps && r.eps.actual) !== null || usN(r.revenue && r.revenue.actual) !== null;
   const big = (r) => cap(r) >= s.bigCap * 1e9 || mv(r) >= s.earnMove;
   const tier = (r) => r.must ? 0 : big(r) ? 1 : 2;
-  const ok = e.rows.filter(r => r.must || hasNum(r)).sort((a, b) => (tier(a) - tier(b)) || (big(a) && big(b) ? mv(b) - mv(a) : cap(b) - cap(a)));
+  const ok = e.rows.slice().sort((a, b) => (tier(a) - tier(b)) || (big(a) && big(b) ? mv(b) - mv(a) : cap(b) - cap(a)));
   const out = {}; ok.slice(0, usMaxEarn()).forEach((r, i) => { out[r.symbol] = i; });
   return out;
 }
@@ -279,7 +289,7 @@ function usDataText(opt = {}){
       const rev = `売上 予想 ${r.revenue.estimate === null ? '－' : Math.round(r.revenue.estimate)}・実績 ${r.revenue.actual === null ? '実績なし' : Math.round(r.revenue.actual)}${r.revenue.weather ? '（' + r.revenue.weather + '）' : ''}`;
       // 台本用には時刻を渡さない（台本に時刻を入れさせない。時刻は画面の注記に出す）。時間外は取引中の値
       const mv = r.session === 'afterhours' ? `当日 ${usPct(r.dayPct)}${opt.withAi ? '【確定】' : ''}・時間外 ${usPct(r.afterPct)}${opt.withAi ? '【取引中】' : (r.afterTime ? '（日本時間 ' + r.afterTime + '時点）' : '')}` : `当日 ${usPct(r.dayPct)}${opt.withAi ? '【確定】' : ''}`;
-      L.push(`${r.symbol}（${r.nameJa ? usNoClass(r.nameJa) + '／' : ''}${usNoClass(r.name)}、時価総額 ${usCap(r.mcap)}）：${usHourJa(r)}の決算（${r.reportDate}）。${mv}。${eps}。${rev}${opt.withAi && r.guidance ? `。見通し ${r.guidance}${r.guidanceInfo ? `（${r.guidanceInfo.period}の${r.guidanceInfo.metric} 会社の見通し ${r.guidanceInfo.value}・市場予想 ${r.guidanceInfo.consensus}）` : ''}` : ''}${opt.withAi && r.comment ? `。コメント：${r.comment}` : ''}`);
+      L.push(`${r.symbol}（${r.nameJa ? usNoClass(r.nameJa) + '／' : ''}${usNoClass(r.name)}、時価総額 ${usCap(r.mcap)}）：${usHourJa(r)}の決算（${r.reportDate}${r.needCheck && !opt.withAi ? '。発表日・時間は未確認の予定' : ''}）。${mv}。${eps}。${rev}${opt.withAi && r.guidance ? `。見通し ${r.guidance}${r.guidanceInfo ? `（${r.guidanceInfo.period}の${r.guidanceInfo.metric} 会社の見通し ${r.guidanceInfo.value}・市場予想 ${r.guidanceInfo.consensus}）` : ''}` : ''}${opt.withAi && r.comment ? `。コメント：${r.comment}` : ''}`);
     }
   }
   if(!opt.noMovers){
@@ -332,6 +342,8 @@ const US_COLLECT_PROMPT = `{{date}}（米国東部時間）の米国株式市場
   - EPS は調整後（Non-GAAP）を使う。会社が調整後を出していなければ GAAP を使い、epsBasis に "GAAP" と書く。
   - 売上はドル単位の数値で書く（例：185億2000万ドルなら 18520000000）。
   - 拾えなければ null のまま（推測で埋めない）。拾えなかった銘柄は、動画の決算一覧から外れる。
+・【決算一覧に載せる銘柄】で「発表日・時間は未確認の予定」と書いた銘柄だけ、会社の決算発表から、実際に発表した日（米国東部時間、YYYY-MM-DD）を reportedDate に、
+  発表した時間（"寄り前"・"場中"・"引け後" のどれか）を reportedTiming に書く。まだ発表していない・確認できなければ null（推測で埋めない）。null の銘柄は動画の決算一覧から外れる。
   - 実績が入っている銘柄は epsActual・revenueActual を null のままにする。
 
 ４．銘柄名
@@ -341,7 +353,7 @@ const US_COLLECT_PROMPT = `{{date}}（米国東部時間）の米国株式市場
 {
   "marketNews": [ { "title": "", "detail": "", "date": "YYYY-MM-DD" } ],
   "stockNews": [ { "symbol": "ティッカー", "nameJa": "", "headline": "", "detail": "", "date": "YYYY-MM-DD" } ],
-  "earnings": [ { "symbol": "ティッカー", "nameJa": "", "comment": "", "guidancePeriod": "次の四半期|通期", "guidanceMetric": "売上|EPS", "guidanceValue": null, "guidanceConsensus": null, "epsActual": null, "revenueActual": null, "epsBasis": "調整後|GAAP" } ]
+  "earnings": [ { "symbol": "ティッカー", "nameJa": "", "comment": "", "guidancePeriod": "次の四半期|通期", "guidanceMetric": "売上|EPS", "guidanceValue": null, "guidanceConsensus": null, "epsActual": null, "revenueActual": null, "epsBasis": "調整後|GAAP", "reportedDate": null, "reportedTiming": null } ]
 }
 
 【ツールが取得したデータ】

@@ -382,7 +382,7 @@ function usRenderEarnings(){
       <td class="num">${r.picked ? (r.aiRank + 1) : '－'}</td>
       <td><b>${autoEsc(r.symbol)}</b>${r.must ? ' <span class="us-must">必ず</span>' : ''}<br>${autoEsc(usNoClass(r.nameJa || r.name))}</td>
       <td class="num">${usCap(r.mcap)}</td>
-      <td>${usHourJa(r)}<br><span class="mut">${autoEsc(r.reportDate || '')}</span></td>
+      <td>${usHourJa(r)}<br><span class="mut">${autoEsc(r.reportDate || '')}</span><br><span class="mut" title="決算日をどこで確かめたか">${r.needCheck ? (r.reportedDate ? `AI：${autoEsc(r.reportedDate)} ${autoEsc(r.reportedTiming)}${r.checkOk ? '' : '（違う）'}` : '未確認（予定）') : autoEsc(r.dateFrom || '')}</span></td>
       <td class="num ${usCls(r.dayPct)}">${usPct(r.dayPct)}</td>
       <td class="num ${usCls(r.afterPct)}">${usPct(r.afterPct)}${r.afterTime ? `<br><span class="mut">${autoEsc(r.afterTime)}時点</span>` : ''}</td>
       <td>${usFmt(r.eps.estimate)} → ${usFmt(r.eps.actual)}${fill('EPS')}<br>${usW(r.eps.weather)}${r.eps.diffPct !== null && r.eps.diffPct !== undefined ? `（${usPct(r.eps.diffPct)}）` : ''}</td>
@@ -392,7 +392,7 @@ function usRenderEarnings(){
   }).join('');
   const picked = rows.filter(r => r.picked).length;
   const s = usSettings();
-  const note = [`決算 ${e.totalReports || 0} 件のうち、候補 ${rows.length} 件（時価総額 ${Math.round(s.mcap * 10)}億ドル以上と、必ず載せる銘柄）。載せるのは ${picked} 件（最大 ${usMaxEarn()} 件）：必ず載せる銘柄 → 決算の数字があり、時価総額 ${Math.round(s.bigCap * 10)}億ドル以上か値動き ±${s.earnMove}%以上（引け後は時間外）のもの（値動きの大きい順）→ 決算の数字があるほかの銘柄（時価総額の大きい順）。前日の引け後・当日の寄り前の決算で、決算日を Yahoo か Nasdaq でも確かめた銘柄は発表済みなので、数字が取れていなくても載せます（実績は AI が拾います）。ほかの数字がまだ無い銘柄は載せません（⚙設定で変えられます）`];
+  const note = [`決算 ${e.totalReports || 0} 件のうち、候補 ${rows.length} 件（時価総額 ${Math.round(s.mcap * 10)}億ドル以上と、必ず載せる銘柄）。載せるのは ${picked} 件（最大 ${usMaxEarn()} 件）：必ず載せる銘柄 → 時価総額 ${Math.round(s.bigCap * 10)}億ドル以上か値動き ±${s.earnMove}%以上（引け後は時間外）のもの（値動きの大きい順）→ ほかの銘柄（時価総額の大きい順）。決算日は実際に発表した日（SEC の決算発表の届け出 → Yahoo → Nasdaq → Finnhub の実績）。予定日しか無い銘柄は AI が発表日を確かめます。実績か発表日を AI も埋められなかった銘柄は、動画・スライドから外します（⚙設定で変えられます）`];
   if(!e.finnhub) note.push('⚠ Finnhub が使えないため、売上と EPS の実績・寄り前／引け後が入っていません');
   if((e.excludedJpAdr || []).length) note.push(`日本株の ADR は外しています（${e.excludedJpAdr.map(autoEsc).join('・')}）。載せるときは ⚙設定の「必ず載せる銘柄」に入れてください`);
   el.innerHTML = `<div class="mut" style="margin:4px 0;">${note.join('<br>')}</div><div class="us-scroll"><table class="us-tbl">${head}${body}</table></div>`;
@@ -457,7 +457,7 @@ function usRenderReport(){
   if(p.stockNews.length > 5) notes.push(`個別株が ${p.stockNews.length} 件あります（先頭の5件を使います）`);
   if(ai.length) notes.push('AI が補った実績：' + ai.map(r => `${r.symbol}（${r.aiFilled.join('・')}${r.actualSource ? `・<a href="${autoEsc(r.actualSource)}" target="_blank" rel="noopener">出典</a>` : ''}）`).join('、'));
   if(miss.length) notes.push('実績が無い銘柄（天気は「－」）：' + miss.map(r => r.symbol).join('、'));
-  if(dropped.length) notes.push('実績が取れず天気を出せないので、決算一覧から外した銘柄：' + dropped.map(r => r.symbol).join('、') + '（AI が会社の決算発表から実績を拾えれば載ります）');
+  if(dropped.length) notes.push('決算一覧から外した銘柄：' + dropped.map(r => `${r.symbol}（${r.why}）`).join('、') + '（AI が会社の決算発表から実績・発表日を拾えれば載ります）');
   el.innerHTML = `<div class="us-rep">
     ${notes.length ? `<div class="us-warn">${notes.join('<br>')}</div>` : ''}
     <div><b>市場全体のニュース（${p.marketNews.length}本）</b><ol>${mn}</ol></div>
