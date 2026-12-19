@@ -233,8 +233,8 @@ export async function usPress(ctx, req) {
       setReport(text);
       flow.awaiting = null; doc.state.step = "2";
       // 画面の ② に出す知らせと同じ（使わない銘柄・コメントが無い決算銘柄など）
-      const rows = C.usPickedEarn();
-      const picked = new Set(rows.map((r) => r.symbol));
+      const rows = C.usShownEarn(), dropped = C.usDroppedEarn();
+      const picked = new Set([...rows, ...dropped].map((r) => r.symbol));
       const cands = new Set(C.usNewsCandidates().map((c) => c.symbol));
       const up = (x) => String((x && x.symbol) || "").toUpperCase().trim();
       const notes = [];

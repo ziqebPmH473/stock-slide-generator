@@ -138,6 +138,13 @@ function usEarnRows(useAi = true){
 }
 // 決算一覧に載せる銘柄（ツールの決まりで選んだもの）を、載せる順に
 function usPickedEarn(){ return usEarnRows().filter(r => r.picked).sort((a, b) => a.aiRank - b.aiRank); }
+// 動画・スライド・②に出す決算銘柄（2026-12-19 すみぽん「取れなかったらスライドに載せれなくないか」）：
+// usPickedEarn のうち、AI の答えを重ねたあとで売上か利益の天気（実績と予想）が1つも出せない銘柄は外す（必ず載せる銘柄は残す）。
+// AI 収集プロンプトに出す銘柄は usPickedEarn のまま（実績が無い銘柄は AI に会社の発表から拾ってもらう）
+const usHasWeather = (r) => !!((r.eps && r.eps.weather) || (r.revenue && r.revenue.weather));
+function usShownEarn(){ return usPickedEarn().filter(r => r.must || usHasWeather(r)); }
+// 外した銘柄（②の知らせ用）
+function usDroppedEarn(){ return usPickedEarn().filter(r => !r.must && !usHasWeather(r)); }
 // 値動き：当日の引け後に決算を出した銘柄は時間外、それ以外は当日
 function usEarnMove(r){ return r.session === 'afterhours' && r.afterPct !== null && r.afterPct !== undefined ? r.afterPct : r.dayPct; }
 // 決算一覧に載せる銘柄の決まり（⚙設定で変えられる。2026-12-18 すみぽん「値動きに関わらず、できるだけ多く載せる（2ページになってもよい）。
@@ -164,15 +171,20 @@ function usEarnRank(){
   return out;
 }
 // 個別株ニュースの候補（ツールが決まりで絞る）：値上がり・値下がり・売買が多い銘柄と決算の候補のうち、
-// 時価総額が「個別株の時価総額」以上で、値動きが ±「個別株の値動き」％以上、決算一覧に載せる銘柄ではないもの。値動きの大きい順
+// 時価総額が「個別株の時価総額」以上で、値動きが ±「個別株の値動き」％以上のもの。値動きの大きい順
+// 決算が材料の銘柄（前日の引け後・当日の寄り前・当日の引け後に決算を出したもの）は、決算一覧に載らなくても入れない
+// （2026-12-19 すみぽん。決算一覧の候補の銘柄と、Yahoo の決算日時がその範囲の銘柄。前は決算一覧から外れた決算銘柄がここに回っていた）
+function usEarnWindow(date, hour){
+  const d = US.data || {};
+  return !!date && ((date === d.prevDate && hour === 'amc') || date === d.targetDate);
+}
 function usNewsCandidates(){
   const d = US.data; if(!d) return [];
   const s = usSettings();
-  const inEarn = new Set(Object.keys(usEarnRank()));
+  const inEarn = new Set(((d.earnings && d.earnings.rows) || []).map(r => r.symbol));
   const seen = new Map();
   const v = d.movers || {};
-  for(const q of [...(v.gainers || []), ...(v.losers || []), ...(v.actives || [])]) if(q && q.symbol && !seen.has(q.symbol)) seen.set(q.symbol, { symbol: q.symbol, name: q.name, mcap: q.mcap, pct: q.pct, after: false, from: '値動き' });
-  for(const r of ((d.earnings && d.earnings.rows) || [])) if(!seen.has(r.symbol)){ const mv = usEarnMove(r); seen.set(r.symbol, { symbol: r.symbol, name: r.name, mcap: r.mcap, pct: mv, after: mv === r.afterPct && r.session === 'afterhours', from: '決算' }); }
+  for(const q of [...(v.gainers || []), ...(v.losers || []), ...(v.actives || [])]) if(q && q.symbol && !seen.has(q.symbol) && !usEarnWindow(q.earnDate, q.earnHour)) seen.set(q.symbol, { symbol: q.symbol, name: q.name, mcap: q.mcap, pct: q.pct, after: false, from: '値動き' });
   return [...seen.values()].filter(c => !inEarn.has(c.symbol) && (usN(c.mcap) ?? 0) >= s.newsCap * 1e9 && Math.abs(usN(c.pct) ?? 0) >= s.newsMove)
     .sort((a, b) => Math.abs(usN(b.pct) ?? 0) - Math.abs(usN(a.pct) ?? 0));
 }
@@ -259,7 +271,7 @@ function usDataText(opt = {}){
     if(f) L.push(`日経平均先物（${f.source}）：${usFmt(f.value, 0)}円${opt.withAi ? '' : `（${f.time}時点）`}。${usFut(f).label} ${usFmt(usFut(f).base, 0)}円より ${usSign(usFut(f).chg, 0)}円（${usPct(usFut(f).pct)}）${opt.withAi ? (usFixed('futures') ? '【確定】' : '【取引中】') : ''}`);
   }
   // 決算はツールが決まりで選んだ銘柄だけ（収集プロンプトでは AI の答えを混ぜない）
-  const rows = opt.withAi ? usPickedEarn() : usEarnRows(false).filter(r => r.picked).sort((a, b) => a.aiRank - b.aiRank);
+  const rows = opt.withAi ? usShownEarn() : usEarnRows(false).filter(r => r.picked).sort((a, b) => a.aiRank - b.aiRank);
   if(rows.length){
     L.push('\n【決算一覧に載せる銘柄】（ツールが選んだ。載せる順。値動きは％、EPS はドル、売上はドル）');
     for(const r of rows){
@@ -272,7 +284,7 @@ function usDataText(opt = {}){
   }
   if(!opt.noMovers){
     const s = usSettings(), c = usNewsCandidates();
-    L.push(`\n【個別株ニュースの候補】（ツールが絞った。時価総額 ${Math.round(s.newsCap * 10)}億ドル以上・値動き ±${s.newsMove}%以上・決算一覧の銘柄を除く。値動きの大きい順）`);
+    L.push(`\n【個別株ニュースの候補】（ツールが絞った。時価総額 ${Math.round(s.newsCap * 10)}億ドル以上・値動き ±${s.newsMove}%以上・決算を出した銘柄を除く。値動きの大きい順）`);
     L.push(c.length ? c.map(q => `${q.symbol}（${usJa(q.symbol) ? usJa(q.symbol) + '／' : ''}${usNoClass(q.name)}、時価総額 ${usCap(q.mcap)}）${usPct(q.pct)}${q.after ? '（時間外）' : ''}`).join('\n') : 'なし');
   }
   return L.join('\n');
@@ -293,7 +305,7 @@ const US_COLLECT_PROMPT = `{{date}}（米国東部時間）の米国株式市場
 ・title は全角30文字以内、detail は全角90文字以内。date にそのニュースが出た日（米国東部時間、YYYY-MM-DD）。
 
 ２．個別株の材料（stockNews：最大5銘柄）
-・【個別株ニュースの候補】の中から選ぶ（候補に無い銘柄は選ばない。候補はツールが時価総額と値動きで絞ってあり、決算一覧の銘柄は入っていない）。
+・【個別株ニュースの候補】の中から選ぶ（候補に無い銘柄は選ばない。候補はツールが時価総額と値動きで絞ってあり、決算を出した銘柄は入っていない。決算が材料の銘柄は個別株の材料に書かない）。
 ・選ぶのは、値動きの理由になった材料が具体的に確認できた銘柄だけ（プレスリリース、決算発表、投資判断や目標株価の変更、M&A、受注、規制・訴訟など）。理由が確認できない銘柄は載せない。除外した銘柄には一切触れない。
 ・材料は、{{prev}}の取引終了（米国東部時間 {{prevClose}}）から{{date}}の取引終了（米国東部時間 {{dateClose}}）までに出たものに限る（（時間外）と付いた銘柄は、引け後に出た材料でよい）。それより前に出た材料（前の日にすでに株価が反応した決算など）は、その日の値動きの理由にしない。そうした材料しか確認できない銘柄は載せない。
 ・理由にするのは、その銘柄自身が当事者になった出来事だけ。当事者が複数社いる出来事は、当事者の各社に書いてよい。
@@ -319,7 +331,7 @@ const US_COLLECT_PROMPT = `{{date}}（米国東部時間）の米国株式市場
 ・【決算一覧に載せる銘柄】で「実績なし」と書いた銘柄だけ、会社の決算発表（プレスリリース・SEC の 8-K・IR ページ）から実績を拾う。ニュース記事やまとめサイトの数字は使わない。
   - EPS は調整後（Non-GAAP）を使う。会社が調整後を出していなければ GAAP を使い、epsBasis に "GAAP" と書く。
   - 売上はドル単位の数値で書く（例：185億2000万ドルなら 18520000000）。
-  - 拾えなければ null のまま（推測で埋めない）。
+  - 拾えなければ null のまま（推測で埋めない）。拾えなかった銘柄は、動画の決算一覧から外れる。
   - 実績が入っている銘柄は epsActual・revenueActual を null のままにする。
 
 ４．銘柄名
@@ -349,7 +361,7 @@ function usParseReport(text){
 // 無ければ変動率の高い銘柄の一覧の値。どちらにも無ければ空（AI に数字は書かせない）
 function usStockItems(){
   const d = US.data, p = US.parsed; if(!d || !p) return [];
-  // 使うのは、ツールが絞った候補にある銘柄だけ（決算一覧と重ねない・値動きの小さい銘柄を入れない）。変動率も候補の値
+  // 使うのは、ツールが絞った候補にある銘柄だけ（決算を出した銘柄を入れない・値動きの小さい銘柄を入れない）。変動率も候補の値
   const cand = new Map(usNewsCandidates().map(c => [c.symbol, c]));
   return p.stockNews.map(n => ({ n, sym: String((n && n.symbol) || '').toUpperCase().trim() })).filter(x => cand.has(x.sym)).slice(0, 5).map(({ n, sym }) => {
     const c = cand.get(sym);
@@ -524,7 +536,7 @@ function usVideoData(){
   const sec = usScriptSections();
   const p = US.parsed || { marketNews: [], stockNews: [] };
   // 決算一覧・個別株・ニュースは、台本で話す順に並べる（話さないものは後ろ。決算はそのあとでページに分ける）
-  const earn = usOrderByMention(usPickedEarn().map(r => ({
+  const earn = usOrderByMention(usShownEarn().map(r => ({
     symbol: r.symbol, name: usNoClass(r.nameJa || r.name), timing: usHourJa(r), session: r.session,
     dayPct: r.dayPct, afterPct: r.afterPct, afterTime: r.afterTime,
     revenue: r.revenue.weather, eps: r.eps.weather, guidance: r.guidance, comment: r.comment,
@@ -622,7 +634,7 @@ function usTseData(){
     q(by(s.assets.items, 'btc'), { unit: 'ドル', decimals: 0 }),
     q(by(s.assets.items, 'wti'), { unit: 'ドル', decimals: 2 }),
   ].filter(Boolean);
-  const after = usPickedEarn().filter(r => r.afterTime).map(r => r.afterTime)[0] || null;
+  const after = usShownEarn().filter(r => r.afterTime).map(r => r.afterTime)[0] || null;
   return {
     market: 'us', brand: '米国マーケット振り返り', date: v.date, headline: '',
     // 時刻は台本で読まず、画面の下の注記に出す（2026-11-14 すみぽん）
@@ -742,7 +754,7 @@ function usApplyScreen(cur, sc){
   return cur;
 }
 
-const api = { usAssetsNote, usCardWhen, usNyCloseMin, usNyCloseHm, US_DEFAULT_SET, US_TAG_OTHERS, US_TAG_ASSETS, US_SCRIPT_TAGS, US_TAG_ALIAS, US_TAG_RE, US_SCENE_LABEL, US_EARN_PER_PAGE, usFut, usN, usFmt, usPct, usSign, usCls, usRev, usCap, usDateJa, US_W_ICON, usW, US_TIMING, usHourJa, usJa, usNoClass, usWeather, usSaneActual, usEarnRows, usPickedEarn, usEarnMove, usEarnRank, usNewsCandidates, usMaxEarn, usDow, usAddDays, usLocal, usOsakaDay, usNyDay, usFixed, usFetchedJst, usDataText, US_COLLECT_PROMPT, usParseReport, usStockItems, usReportText, usResources, usScriptPrompt, US_SNS_PROMPT, usStripBlank, usFixedTags, usScriptBody, usScriptChars, usScriptSections, usVideoData, US_NAR_MAP, US_READINGS, usReading, usNarration, usOrderByMention, usTseData, US_SCREEN_PROMPT, usSummaryFallback, usCollectPrompt, usFactCheckPrompt, usSnsFromAnswer, usScreenResources, usParseScreenText, usVidNext, usApplyScreen, usUnent, usUnentAmp, usUnentDeep };
+const api = { usAssetsNote, usCardWhen, usNyCloseMin, usNyCloseHm, US_DEFAULT_SET, US_TAG_OTHERS, US_TAG_ASSETS, US_SCRIPT_TAGS, US_TAG_ALIAS, US_TAG_RE, US_SCENE_LABEL, US_EARN_PER_PAGE, usFut, usN, usFmt, usPct, usSign, usCls, usRev, usCap, usDateJa, US_W_ICON, usW, US_TIMING, usHourJa, usJa, usNoClass, usWeather, usSaneActual, usEarnRows, usPickedEarn, usShownEarn, usDroppedEarn, usEarnMove, usEarnRank, usNewsCandidates, usMaxEarn, usDow, usAddDays, usLocal, usOsakaDay, usNyDay, usFixed, usFetchedJst, usDataText, US_COLLECT_PROMPT, usParseReport, usStockItems, usReportText, usResources, usScriptPrompt, US_SNS_PROMPT, usStripBlank, usFixedTags, usScriptBody, usScriptChars, usScriptSections, usVideoData, US_NAR_MAP, US_READINGS, usReading, usNarration, usOrderByMention, usTseData, US_SCREEN_PROMPT, usSummaryFallback, usCollectPrompt, usFactCheckPrompt, usSnsFromAnswer, usScreenResources, usParseScreenText, usVidNext, usApplyScreen, usUnent, usUnentAmp, usUnentDeep };
 const out = {};
 for(const [k, v] of Object.entries(api)) out[k] = typeof v === 'function' ? function(){ US = E.state(); US_NAMES = E.names() || {}; return v.apply(this, arguments); } : v;
 return out;

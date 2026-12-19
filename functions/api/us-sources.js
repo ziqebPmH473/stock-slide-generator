@@ -380,6 +380,12 @@ async function mcapFallback(rows, env, key, errors) {
 
 // 秒 → ニューヨークの日付
 const nyDate = (sec) => tzDate(sec, "America/New_York");
+// 決算日時（秒）→ { earnDate: 米国東部時間の日付, earnHour: bmo|amc|dmh }
+function earnWhen(sec) {
+  const p = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", hour: "numeric", minute: "numeric", hourCycle: "h23" }).formatToParts(new Date(sec * 1000));
+  const g = (t) => Number((p.find((x) => x.type === t) || {}).value || 0), m = g("hour") * 60 + g("minute");
+  return { earnDate: nyDate(sec), earnHour: m < 9 * 60 + 30 ? "bmo" : m >= 16 * 60 ? "amc" : "dmh" };
+}
 // YYYY-MM-DD に日数を足す
 const addDays = (d, n) => { const t = new Date(d + "T00:00:00Z"); t.setUTCDate(t.getUTCDate() + n); return t.toISOString().slice(0, 10); };
 
@@ -389,7 +395,6 @@ const addDays = (d, n) => { const t = new Date(d + "T00:00:00Z"); t.setUTCDate(t
 // 返すのは { ティッカー: { date, hour: bmo|amc|dmh, mcap, name } }（決算日時が前日か当日のものだけ）
 async function yahooEarnTimes(prev, target, errors) {
   const out = {};
-  const hm = (sec) => { const p = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", hour: "numeric", minute: "numeric", hourCycle: "h23" }).formatToParts(new Date(sec * 1000)); const g = (t) => Number((p.find((x) => x.type === t) || {}).value || 0); return g("hour") * 60 + g("minute"); };
   const res = await Promise.all(["day_gainers", "day_losers"].map((id) =>
     getJson(`${YH}/v1/finance/screener/predefined/saved?scrIds=${id}&count=100`).catch((e) => { errors.push(`Yahoo の決算日時（${id}）：${errMsg(e)}`); return null; })));
   for (const d of res) {
@@ -397,10 +402,9 @@ async function yahooEarnTimes(prev, target, errors) {
     for (const q of qs) {
       const t = num(q.earningsTimestamp);
       if (!q.symbol || t === null || q.quoteType !== "EQUITY") continue;
-      const date = nyDate(t);
-      if (date !== prev && date !== target) continue;
-      const m = hm(t);
-      out[String(q.symbol).toUpperCase()] = { date, hour: m < 9 * 60 + 30 ? "bmo" : m >= 16 * 60 ? "amc" : "dmh", mcap: num(q.marketCap), name: q.longName || q.shortName || "" };
+      const w = earnWhen(t);
+      if (w.earnDate !== prev && w.earnDate !== target) continue;
+      out[String(q.symbol).toUpperCase()] = { date: w.earnDate, hour: w.earnHour, mcap: num(q.marketCap), name: q.longName || q.shortName || "" };
     }
   }
   return out;
@@ -573,6 +577,8 @@ async function partMovers(minCap) {
           symbol: q.symbol, name: noShareClass(q.longName || q.shortName), pct: round(num(q.regularMarketChangePercent), 2),
           price: num(q.regularMarketPrice), mcap: num(q.marketCap), volume: num(q.regularMarketVolume),
           earnings: q.earningsTimestamp ? jstLabel(q.earningsTimestamp) : "",
+          // 決算日（米国東部時間）と寄り前／引け後。決算が材料の銘柄を個別株ニュースの候補から外すのに使う（2026-12-19）
+          ...(num(q.earningsTimestamp) !== null ? earnWhen(num(q.earningsTimestamp)) : {}),
         };
       });
   });

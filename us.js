@@ -12,7 +12,7 @@ const US_STATE_KEY = 'ssgus_state';
 const US_SET_KEY = 'ssgus_settings';
 // 画面と dot で同じもの（数字の表し方・候補の選び方・プロンプト・動画のデータの組み立て）は assets/us-core.js（2026-12-12）
 const USC = UsCore.make({ state: () => US, settings: () => usSettings(), names: () => US_NAMES, dict: () => window.MEIGARA_DICT, core: globalThis });
-const { US_DEFAULT_SET, US_TAG_OTHERS, US_TAG_ASSETS, US_SCRIPT_TAGS, US_TAG_ALIAS, US_TAG_RE, US_SCENE_LABEL, US_EARN_PER_PAGE, usFut, usN, usFmt, usPct, usSign, usCls, usRev, usCap, usDateJa, US_W_ICON, usW, US_TIMING, usHourJa, usJa, usNoClass, usWeather, usSaneActual, usEarnRows, usPickedEarn, usEarnMove, usEarnRank, usNewsCandidates, usMaxEarn, usDow, usAddDays, usLocal, usOsakaDay, usNyDay, usFixed, usFetchedJst, usDataText, US_COLLECT_PROMPT, usParseReport, usStockItems, usReportText, usResources, usScriptPrompt, US_SNS_PROMPT, usStripBlank, usFixedTags, usScriptBody, usScriptChars, usScriptSections, usVideoData, US_NAR_MAP, US_READINGS, usReading, usNarration, usOrderByMention, usTseData, US_SCREEN_PROMPT, usSummaryFallback, usCollectPrompt, usFactCheckPrompt, usSnsFromAnswer, usScreenResources, usParseScreenText, usVidNext, usApplyScreen, usNyCloseMin, usUnent, usUnentAmp, usUnentDeep } = USC;
+const { US_DEFAULT_SET, US_TAG_OTHERS, US_TAG_ASSETS, US_SCRIPT_TAGS, US_TAG_ALIAS, US_TAG_RE, US_SCENE_LABEL, US_EARN_PER_PAGE, usFut, usN, usFmt, usPct, usSign, usCls, usRev, usCap, usDateJa, US_W_ICON, usW, US_TIMING, usHourJa, usJa, usNoClass, usWeather, usSaneActual, usEarnRows, usPickedEarn, usShownEarn, usDroppedEarn, usEarnMove, usEarnRank, usNewsCandidates, usMaxEarn, usDow, usAddDays, usLocal, usOsakaDay, usNyDay, usFixed, usFetchedJst, usDataText, US_COLLECT_PROMPT, usParseReport, usStockItems, usReportText, usResources, usScriptPrompt, US_SNS_PROMPT, usStripBlank, usFixedTags, usScriptBody, usScriptChars, usScriptSections, usVideoData, US_NAR_MAP, US_READINGS, usReading, usNarration, usOrderByMention, usTseData, US_SCREEN_PROMPT, usSummaryFallback, usCollectPrompt, usFactCheckPrompt, usSnsFromAnswer, usScreenResources, usParseScreenText, usVidNext, usApplyScreen, usNyCloseMin, usUnent, usUnentAmp, usUnentDeep } = USC;
 let US = { data: null, report: '', parsed: null, script: '', snsThumb: '', snsX: '', step: '1' };
 
 // ---------- 保存 ----------
@@ -441,11 +441,11 @@ function usRenderReport(){
   if(!p){ el.innerHTML = '<div class="us-err">❌ JSON として読めません。AI の回答の JSON 部分をそのまま貼ってください。</div>'; return; }
   const link = (u) => /^https?:\/\//.test(String(u || '')) ? ` <a href="${autoEsc(u)}" target="_blank" rel="noopener" class="mut">出典</a>` : '';
   const mn = p.marketNews.map(n => `<li><b>${autoEsc(n.title)}</b>${n.date ? ` <span class="mut">${autoEsc(n.date)}</span>` : ''}${link(n.source)}<br><span class="mut">${autoEsc(n.detail)}</span></li>`).join('');
-  const rows = usPickedEarn();
+  const rows = usShownEarn(), dropped = usDroppedEarn();
   const ai = rows.filter(r => r.aiFilled.length);
   const miss = rows.filter(r => r.eps.actual === null && r.revenue.actual === null);
   // AI の答えのうち、ツールが選んだ銘柄に無いもの（使わない）と、コメントが無い銘柄を知らせる
-  const pickedSet = new Set(rows.map(r => r.symbol));
+  const pickedSet = new Set([...rows, ...dropped].map(r => r.symbol));
   const extraE = p.earnings.map(a => String((a && a.symbol) || '').toUpperCase().trim()).filter(x => x && !pickedSet.has(x));
   const noCmt = rows.filter(r => !r.comment).map(r => r.symbol);
   const cands = new Set(usNewsCandidates().map(c => c.symbol));
@@ -457,6 +457,7 @@ function usRenderReport(){
   if(p.stockNews.length > 5) notes.push(`個別株が ${p.stockNews.length} 件あります（先頭の5件を使います）`);
   if(ai.length) notes.push('AI が補った実績：' + ai.map(r => `${r.symbol}（${r.aiFilled.join('・')}${r.actualSource ? `・<a href="${autoEsc(r.actualSource)}" target="_blank" rel="noopener">出典</a>` : ''}）`).join('、'));
   if(miss.length) notes.push('実績が無い銘柄（天気は「－」）：' + miss.map(r => r.symbol).join('、'));
+  if(dropped.length) notes.push('実績が取れず天気を出せないので、決算一覧から外した銘柄：' + dropped.map(r => r.symbol).join('、') + '（AI が会社の決算発表から実績を拾えれば載ります）');
   el.innerHTML = `<div class="us-rep">
     ${notes.length ? `<div class="us-warn">${notes.join('<br>')}</div>` : ''}
     <div><b>市場全体のニュース（${p.marketNews.length}本）</b><ol>${mn}</ol></div>

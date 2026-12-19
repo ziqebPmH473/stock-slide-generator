@@ -1206,7 +1206,7 @@ Appier G|4180|818|+96|+13.30%
     <p>値動きに関わらず、載せる数（1ページ8銘柄・最大2ページ）まで、できるだけ多く載せます。順番：必ず載せる銘柄 → 決算の数字（EPS か売上の実績）があり、上の条件に合う銘柄（値動きの大きい順）→ 決算の数字があるほかの銘柄（時価総額の大きい順）。前日の引け後・当日の寄り前の決算で、決算日を Yahoo か Nasdaq でも確かめた銘柄は発表済みなので、数字が取れていなくても載せます（実績は AI が会社の発表から拾います）。ほかの決算の数字がまだ無い銘柄は載せません（必ず載せる銘柄は除く）。値動きは、当日の引け後に決算を出した銘柄は時間外の値動き。決算の候補にするのは、時価総額が下の「決算の候補」以上の銘柄だけです。</p>
     <div class="auto-row"><strong>個別株ニュースの候補</strong>
       時価総額 <input id="usSet_newsCap" type="number" step="1" min="0" onchange="usSaveSettings()" style="width:70px;"> 十億ドル以上、かつ値動き ±<input id="usSet_newsMove" type="number" step="0.5" min="0" onchange="usSaveSettings()" style="width:55px;">%以上</div>
-    <p>決算一覧に載せる銘柄は除きます。この候補の中から、材料が確認できた銘柄だけを AI が最大5銘柄選びます（±10%以上を優先）。</p>
+    <p>決算を出した銘柄（前日の引け後・当日の寄り前・当日の引け後）は、決算一覧に載らなくても除きます。この候補の中から、材料が確認できた銘柄だけを AI が最大5銘柄選びます（±10%以上を優先）。</p>
     <div class="auto-row"><strong>決算の候補</strong><input id="usSet_mcap" type="number" step="1" min="0" onchange="usSaveSettings()" style="width:80px;"> 十億ドル以上
       <strong style="margin-left:12px;">値動きの一覧の取得</strong><input id="usSet_moversCap" type="number" step="0.5" min="0" onchange="usSaveSettings()" style="width:70px;"> 十億ドル以上</div>
     <p>どちらもデータを取るときの下限です（変えたら①の「データ取得」を押し直してください）。上の決まりは、取り直さなくてもすぐ反映します。</p>
