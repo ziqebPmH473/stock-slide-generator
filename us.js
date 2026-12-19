@@ -392,7 +392,7 @@ function usRenderEarnings(){
   }).join('');
   const picked = rows.filter(r => r.picked).length;
   const s = usSettings();
-  const note = [`決算 ${e.totalReports || 0} 件のうち、候補 ${rows.length} 件（時価総額 ${Math.round(s.mcap * 10)}億ドル以上と、必ず載せる銘柄）。載せるのは ${picked} 件（最大 ${usMaxEarn()} 件）：必ず載せる銘柄 → 時価総額 ${Math.round(s.bigCap * 10)}億ドル以上か値動き ±${s.earnMove}%以上（引け後は時間外）のもの（値動きの大きい順）→ ほかの銘柄（時価総額の大きい順）。決算日は実際に発表した日（SEC の決算発表の届け出 → Yahoo → Nasdaq → Finnhub の実績）。予定日しか無い銘柄は AI が発表日を確かめます。実績か発表日を AI も埋められなかった銘柄は、動画・スライドから外します（⚙設定で変えられます）`];
+  const note = [`決算 ${e.totalReports || 0} 件のうち、候補 ${rows.length} 件（時価総額 ${Math.round(s.mcap * 10)}億ドル以上と、必ず載せる銘柄）。載せるのは ${picked} 件（最大 ${usMaxEarn()} 件）：必ず載せる銘柄 → 時価総額 ${Math.round(s.bigCap * 10)}億ドル以上か値動き ±${s.earnMove}%以上（引け後は時間外）のもの（値動きの大きい順）→ ほかの銘柄（時価総額の大きい順）。決算日は実際に発表した日（SEC の決算発表の届け出 → Yahoo → Nasdaq → Finnhub の実績）。予定日しか無い銘柄は AI が発表日を確かめます。実績か発表日を AI も埋められなかった銘柄は、動画・スライドから外します。予想が無い銘柄は天気を「－」にして、コメントに決算の結果を書かせます（⚙設定で変えられます）`];
   if(!e.finnhub) note.push('⚠ Finnhub が使えないため、売上と EPS の実績・寄り前／引け後が入っていません');
   if((e.excludedJpAdr || []).length) note.push(`日本株の ADR は外しています（${e.excludedJpAdr.map(autoEsc).join('・')}）。載せるときは ⚙設定の「必ず載せる銘柄」に入れてください`);
   el.innerHTML = `<div class="mut" style="margin:4px 0;">${note.join('<br>')}</div><div class="us-scroll"><table class="us-tbl">${head}${body}</table></div>`;

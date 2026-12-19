@@ -152,11 +152,15 @@ function usPickedEarn(){ return usEarnRows().filter(r => r.picked).sort((a, b) =
 // usPickedEarn のうち、AI の答えを重ねたあとで、売上か利益の天気（実績と予想）が1つも出せない銘柄と、
 // 発表日・時間が確かめられない銘柄（needCheck で AI が書かなかった・違った）は外す（必ず載せる銘柄は残す）。
 // AI 収集プロンプトに出す銘柄は usPickedEarn のまま（実績・発表日が無い銘柄は AI に会社の発表から拾ってもらう）
+// 予想が無い銘柄（天気を出せない）も、実績の数字があって、コメント（説明欄）に決算の結果が書いてあれば載せる（2026-12-19 すみぽん）。天気は「－」
 const usHasWeather = (r) => !!((r.eps && r.eps.weather) || (r.revenue && r.revenue.weather));
-const usEarnOk = (r) => r.must || (usHasWeather(r) && r.checkOk);
+const usHasActual = (r) => usN(r.eps && r.eps.actual) !== null || usN(r.revenue && r.revenue.actual) !== null;
+const usEarnOk = (r) => r.must || (r.checkOk && (usHasWeather(r) || (usHasActual(r) && !!String(r.comment || '').trim())));
 function usShownEarn(){ return usPickedEarn().filter(usEarnOk); }
 // 外した銘柄（②の知らせ用）。why：外した理由
-function usDroppedEarn(){ return usPickedEarn().filter(r => !usEarnOk(r)).map(r => Object.assign(r, { why: !r.checkOk ? '発表日を確かめられない' : '実績が取れない' })); }
+function usDroppedEarn(){ return usPickedEarn().filter(r => !usEarnOk(r)).map(r => Object.assign(r, { why: !r.checkOk ? '発表日を確かめられない' : !usHasActual(r) ? '実績が取れない' : '予想が無く、コメントに決算の結果が無い' })); }
+// 売上も利益も予想が無い（天気が出ない）
+const usNoEst = (r) => usN(r.eps && r.eps.estimate) === null && usN(r.revenue && r.revenue.estimate) === null;
 // 値動き：当日の引け後に決算を出した銘柄は時間外、それ以外は当日
 function usEarnMove(r){ return r.session === 'afterhours' && r.afterPct !== null && r.afterPct !== undefined ? r.afterPct : r.dayPct; }
 // 決算一覧に載せる銘柄の決まり（⚙設定で変えられる。2026-12-18 すみぽん「値動きに関わらず、できるだけ多く載せる（2ページになってもよい）。
@@ -289,7 +293,7 @@ function usDataText(opt = {}){
       const rev = `売上 予想 ${r.revenue.estimate === null ? '－' : Math.round(r.revenue.estimate)}・実績 ${r.revenue.actual === null ? '実績なし' : Math.round(r.revenue.actual)}${r.revenue.weather ? '（' + r.revenue.weather + '）' : ''}`;
       // 台本用には時刻を渡さない（台本に時刻を入れさせない。時刻は画面の注記に出す）。時間外は取引中の値
       const mv = r.session === 'afterhours' ? `当日 ${usPct(r.dayPct)}${opt.withAi ? '【確定】' : ''}・時間外 ${usPct(r.afterPct)}${opt.withAi ? '【取引中】' : (r.afterTime ? '（日本時間 ' + r.afterTime + '時点）' : '')}` : `当日 ${usPct(r.dayPct)}${opt.withAi ? '【確定】' : ''}`;
-      L.push(`${r.symbol}（${r.nameJa ? usNoClass(r.nameJa) + '／' : ''}${usNoClass(r.name)}、時価総額 ${usCap(r.mcap)}）：${usHourJa(r)}の決算（${r.reportDate}${r.needCheck && !opt.withAi ? '。発表日・時間は未確認の予定' : ''}）。${mv}。${eps}。${rev}${opt.withAi && r.guidance ? `。見通し ${r.guidance}${r.guidanceInfo ? `（${r.guidanceInfo.period}の${r.guidanceInfo.metric} 会社の見通し ${r.guidanceInfo.value}・市場予想 ${r.guidanceInfo.consensus}）` : ''}` : ''}${opt.withAi && r.comment ? `。コメント：${r.comment}` : ''}`);
+      L.push(`${r.symbol}（${r.nameJa ? usNoClass(r.nameJa) + '／' : ''}${usNoClass(r.name)}、時価総額 ${usCap(r.mcap)}）：${usHourJa(r)}の決算（${r.reportDate}${r.needCheck && !opt.withAi ? '。発表日・時間は未確認の予定' : ''}）${usNoEst(r) && !opt.withAi ? '【予想なし】' : ''}。${mv}。${eps}。${rev}${opt.withAi && r.guidance ? `。見通し ${r.guidance}${r.guidanceInfo ? `（${r.guidanceInfo.period}の${r.guidanceInfo.metric} 会社の見通し ${r.guidanceInfo.value}・市場予想 ${r.guidanceInfo.consensus}）` : ''}` : ''}${opt.withAi && r.comment ? `。コメント：${r.comment}` : ''}`);
     }
   }
   if(!opt.noMovers){
@@ -342,6 +346,7 @@ const US_COLLECT_PROMPT = `{{date}}（米国東部時間）の米国株式市場
   - EPS は調整後（Non-GAAP）を使う。会社が調整後を出していなければ GAAP を使い、epsBasis に "GAAP" と書く。
   - 売上はドル単位の数値で書く（例：185億2000万ドルなら 18520000000）。
   - 拾えなければ null のまま（推測で埋めない）。拾えなかった銘柄は、動画の決算一覧から外れる。
+・【決算一覧に載せる銘柄】で「予想なし」と書いた銘柄は、市場予想が無く天気を出せない。comment に、決算の結果（売上・利益の実績の数字、前年比・過去最高など）を必ず書く（上の comment の決まりより、結果の数字を優先する）。実績を拾えない、または comment が空の銘柄は、動画の決算一覧から外れる。
 ・【決算一覧に載せる銘柄】で「発表日・時間は未確認の予定」と書いた銘柄だけ、会社の決算発表から、実際に発表した日（米国東部時間、YYYY-MM-DD）を reportedDate に、
   発表した時間（"寄り前"・"場中"・"引け後" のどれか）を reportedTiming に書く。まだ発表していない・確認できなければ null（推測で埋めない）。null の銘柄は動画の決算一覧から外れる。
   - 実績が入っている銘柄は epsActual・revenueActual を null のままにする。

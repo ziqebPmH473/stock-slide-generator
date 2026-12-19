@@ -533,8 +533,8 @@ async function partEarnings({ target, prev, env, must, minCap, max, th }) {
       revenueEstimate: f ? f.revenueEstimate : null, revenueActual: f ? f.revenueActual : null,
       dateConfirmed: from !== "予定", hourConfirmed: !!sameHour,
     };
-    // 予想が1つも無い銘柄は、天気を出せないので入れない（SEC にしか無い小さな会社など。必ず載せる銘柄は残す）
-    if (row.epsEstimate === null && row.revenueEstimate === null && !must.includes(sym)) continue;
+    // 予想が無い銘柄も入れる（2026-12-19 すみぽん「予想値が無くて、決算発表の実績の数字だけある銘柄は載せる。説明欄に決算の結果を書く」。
+    // 天気は「－」。載せるかは時価総額の条件（下）と、AI のあとの usShownEarn で決まる）
     byFrom[from] = (byFrom[from] || 0) + 1;
     rows.set(sym, row);
   }
