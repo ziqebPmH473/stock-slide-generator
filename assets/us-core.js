@@ -732,7 +732,7 @@ function usSnsFromAnswer(text){
   const parts = String(text || '').trim().split(/\n?===+\n?/);
   const thumb = usStripBlank((parts[0] || '').replace(/^🎨\s*サムネ案\s*/, ''));
   const q = snsCloseQuestion(parts[2]);
-  const x = C.ssgHalfWidth(usFixedTags(snsShortHoldings(snsJoinQuestion(usStripBlank((parts[1] || '').replace(/^🕊️?\s*X投稿文\s*/, '')), q))));   // 英数字・空白は半角に（2026-12-14）
+  const x = C.ssgCleanHashtags(C.ssgHalfWidth(usFixedTags(snsShortHoldings(snsJoinQuestion(usStripBlank((parts[1] || '').replace(/^🕊️?\s*X投稿文\s*/, '')), q)))));   // 英数字・空白は半角に（2026-12-14）
   return { thumb, x, q };
 }
 // 冒頭の一言・まとめ（画面の文）の資料と、AI の答えの読み取り

@@ -5245,7 +5245,7 @@ const WK_CAPTIONS = {
 // 同じ銘柄が重なって5つに届かないときは、2位・3位…の銘柄で埋める。寄与度は押し上げ側のランキングを使う。
 // 銘柄名の「ホールディングス」「HD」は外す。銘柄が1つも取れないときは定型のタグを使う
 const WK_STOCK_TAG_LISTS = { rise:x=>x.rise, fall:x=>x.fall, trading:x=>x.trading, contrib:x=>x.contrib&&x.contrib.plus };
-const wkTagName = n => String(n||'').replace(/ホールディングス|(?:HD|ＨＤ)(?=$|[\s　)）])/g,'').replace(/[\s　#＃&＆'’\-－.．,，、。()（）\[\]［］!！?？:：;；/／]/g,'').replace(/^・+|・+$/g,'');
+const wkTagName = n => String(n||'').replace(/ホールディングス|(?:HD|ＨＤ)(?=$|[\s　)）])/g,'').replace(/[\s　#＃&＆'’\-－.．,，、。()（）\[\]［］!！?？:：;；/／]/g,'').replace(/[・･]/g,'');   // タグの中の「・」は消す（2026-12-19 すみぽん）
 function wkStockTags(id, ds, fallback){
   const get=WK_STOCK_TAG_LISTS[id]; if(!get || !ds || !ds.length) return fallback;
   const lists=ds.map(x=>get(x)||[]), maxLen=Math.max(0, ...lists.map(l=>l.length));
@@ -5678,7 +5678,7 @@ function snsImgCaption(d, ids){
 const SNS_IMG_TAG_MAX = 5;
 function snsImgTags5(stockTags, generic, fixedRaw){
   const fixed=String(fixedRaw||'').trim().split(/[\s　]+/).filter(Boolean).map(t=>t.startsWith('#')?t:'#'+t);
-  const all=[...(stockTags||[]), ...(generic||[]), ...fixed].filter(t=>t && t.length>1);
+  const all=[...(stockTags||[]), ...(generic||[]), ...fixed].map(t=>ssgCleanHashtags(t)).filter(t=>t && t.length>1);   // タグの中の「・」は消す（2026-12-19 すみぽん）
   return all.filter((t,i)=>all.indexOf(t)===i).slice(0, SNS_IMG_TAG_MAX).join(' ');
 }
 // 1枚目のサムネ（③動画の縦サムネの文言で、3:4・1080×1440。左上に「画像で東証振り返り」の丸いラベル、右上に日付、下は「スワイプで詳細をみる」。2026-12-14 すみぽん）

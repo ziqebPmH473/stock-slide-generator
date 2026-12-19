@@ -522,6 +522,9 @@ function ssgShortHoldings(text, dict){
     .replace(/#([^\s#　・]+)[・\s　]*ホールディングス/g,(m,b)=>'#'+short(b))
     .replace(/[・ 　]*ホールディングス/g,'');
 }
+// ハッシュタグの中の「・」は消す（2026-12-19 すみぽん「・は省く。スペースもダメなので消すだけで。ハッシュタグだけ」。#ヒューレット・パッカード → #ヒューレットパッカード）。
+// ハッシュタグ以外の文は触らない。タグの中は空白で区切られているので、消すだけ（空白を入れない）
+function ssgCleanHashtags(t){ return String(t||'').replace(/[#＃][^\s#＃　]+/g, m=>m.replace(/[・･]/g,'')); }
 // 固定ハッシュタグを投稿文末尾に付加（重複は除外）。raw＝⚙設定の「固定ハッシュタグ」
 function ssgAppendFixedHashtags(text, raw){
   raw=String(raw||'').trim();
@@ -541,7 +544,7 @@ function ssgSnsFromAnswer(text, blocks, dict, fixedTags){
   const thumb=(parts[0]||'').replace(/^🎨\s*サムネ案\s*/,'').trim();
   const x=(parts[1]||'').replace(/^🕊️?\s*X投稿文\s*/,'').trim();
   const q=snsCloseQuestion(parts[2]);
-  return { thumb:autoStripBlankLines(thumb || text), x:ssgHalfWidth(ssgAppendFixedHashtags(ssgShortHoldings(snsJoinQuestion(autoStripBlankLines(x), q), dict), fixedTags)), q };
+  return { thumb:autoStripBlankLines(thumb || text), x:ssgCleanHashtags(ssgHalfWidth(ssgAppendFixedHashtags(ssgShortHoldings(snsJoinQuestion(autoStripBlankLines(x), q), dict), fixedTags))), q };
 }
 // 📋 ニュース画像（photoNews の {{textbox}} に ② のレポートを差し込む）
 function ssgNewsImagePrompt(news){ return apReplaceVariables(AP_COPY_TEXTS.photoNews, { textbox: news||'' }); }
@@ -724,7 +727,7 @@ const api = { AP_HOLIDAYS, AP_COMMON, AP_COPY_TEXTS, AP_CODEBLOCK_NOTE, AP_CODEB
   autoStripBlankLines, autoNoNumComma, autoSplitAtMiddleNewline, parseInput, vidNum, vidOku, vidSplitDash, vidCells, vidSliceHist, vidOrderNews,
   VID_SCREEN_PROMPT, VID_HIST_MONTHS, ssgHeadlineFallback, ssgScreenModelChain,
   ssgContribToText, ssgBuildResources, ssgScriptPrompt, ssgSlidePrompt, ssgSnsPrompt, ssgManualRestPrompt, ssgManualBase, ssgManualCkPrompt,
-  ssgManualRestReport, ssgScriptFromAnswer, ssgScriptJoin, ssgShortHoldings, ssgAppendFixedHashtags, ssgHalfWidth, ssgSnsFromAnswer, ssgNewsImagePrompt,
+  ssgManualRestReport, ssgScriptFromAnswer, ssgScriptJoin, ssgShortHoldings, ssgAppendFixedHashtags, ssgCleanHashtags, ssgHalfWidth, ssgSnsFromAnswer, ssgNewsImagePrompt,
   ssgModelChain, ssgVidDataFromSlide, ssgVidNarration, ssgStripHd, ssgVidBuild, ssgParseScreenText, ssgParseReadings, ssgMergeReadings, ssgApplyReadings, ssgReadingsApplyAll };
 if (typeof module === 'object' && module && module.exports) module.exports = api;
 else Object.assign(root, api);
