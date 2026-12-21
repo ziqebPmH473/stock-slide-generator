@@ -1306,6 +1306,8 @@ Appier G|4180|818|+96|+13.30%
       声 <select id="usTtsVoice" style="background:var(--bg);border:1px solid var(--border);color:var(--text);padding:4px 6px;border-radius:5px;font-size:12px;min-height:32px;"></select>
       音声モデル <select id="usTtsModel" style="background:var(--bg);border:1px solid var(--border);color:var(--text);padding:4px 6px;border-radius:5px;font-size:12px;min-height:32px;"></select>
       <span class="mut">東証版の ⚙設定 の「声」「モデル」と同じ1つの設定です。変えたあとは、下の「音声を再生成」で作り直すと反映します。</span></div>
+    <!-- 読み上げの頭・尻の雑音を手で消す（東証版の vidEdgeRows と同じ。中身は vidRenderEdgeRows が出す） -->
+    <div id="usVidEdgeRows"></div>
     <div style="display:flex;gap:12px;align-items:flex-start;flex-wrap:wrap;margin-top:8px;">
       <div id="usVidControls" style="flex:6 1 420px;min-width:0;background:#fff;color:#1f2937;border-radius:8px;padding:8px 10px;display:none;"></div>
       <div id="usVidPreview" class="vid-preview" style="flex:4 1 320px;min-width:0;"></div>
@@ -3613,15 +3615,24 @@ function autoMuteEdges(s, sr, ms){
   return s;
 }
 const VID_SCENE_ORDER=[['cover','オープニング'],['index','指数'],['contrib','寄与度'],['sectors','業種'],['rise','値上がり率'],['fall','値下がり率'],['trading','売買代金'],['news','ニュース'],['summary','まとめ']];
+// 東証版と米国版の違い（場面の並び・日付・覚える場所・行を出す場所）。下の関数は m に渡されたほうで動く（省けば東証版。米国版は us.js の US_EDGE。2026-12-22）
+const VID_EDGE_JP={
+  id:'jp', order:VID_SCENE_ORDER, box:'vidEdgeRows',
+  ns:()=>{ const d=vidEdgeDate(); return d ? `tse/${d}` : ''; },
+  getEdges:()=>vidEdgeGet(), setEdges:o=>vidEdgeSet(o), getCalls:()=>vidCallsGet(),
+  groups:(ids,texts,normal)=>(normal && vidPartGroups(ids,texts)) || vidReplicateGroups(ids,texts),   // ③の音声①②から取り込んだもの → 動画の部品と同じ分け方
+  remount:()=>{ if(typeof vidHandle!=='undefined' && vidHandle) vidMount(true); },
+};
+const vidEdgeMarket=id=>id==='us' ? US_EDGE : VID_EDGE_JP;
 const vidNorm=t=>String(t||'').replace(/\s/g,'');
 function vidEdgeDate(){ const o=vidLoadSaved(); return (o&&o.data&&o.data.date)||''; }
 function vidEdgeGet(){ try{ return JSON.parse(localStorage.getItem('ssgVidEdges:'+vidEdgeDate())||'{}')||{}; }catch(e){ return {}; } }
 function vidEdgeSet(o){ try{ localStorage.setItem('ssgVidEdges:'+vidEdgeDate(), JSON.stringify(o)); }catch(e){} }
 // 動画の部品が読み上げを作るときの1本（台本の文の並び）を覚える（どの場面が同じ1本か）
 function vidCallsGet(){ try{ return JSON.parse(localStorage.getItem('ssgVidCalls:'+vidEdgeDate())||'[]')||[]; }catch(e){ return []; } }
+const vidCallBody=t=>vidNorm(String(t||'').replace(/^次の文章を[^\n]*読み上げてください[^\n]*\n+/, ''));
 function vidCallRecord(t){
-  const body=String(t||'').replace(/^次の文章を[^\n]*読み上げてください[^\n]*\n+/, '');
-  const a=vidCallsGet(); a.push(vidNorm(body)); while(a.length>30) a.shift();
+  const a=vidCallsGet(); a.push(vidCallBody(t)); while(a.length>30) a.shift();
   try{ localStorage.setItem('ssgVidCalls:'+vidEdgeDate(), JSON.stringify(a)); }catch(e){}
 }
 // 動画の部品と同じ分け方（1本 420 文字くらいずつ、文字数で均等に）。覚えた1本が無い音声（前に作ったもの）に使う
@@ -3654,27 +3665,25 @@ function vidAudioDb(){
   return (mode,fn)=>open().then(db=>new Promise((ok,ng)=>{ const t=db.transaction('kv',mode), q=fn(t.objectStore('kv')); t.oncomplete=()=>{ db.close(); ok(q?q.result:undefined); }; t.onerror=()=>{ db.close(); ng(t.error); }; }));
 }
 // 今ある場面の音声を、読み上げ1本ずつにまとめる → [{ key:'cover~sectors', ids:[...] }]
-async function vidEdgePieces(ns){
+async function vidEdgePieces(ns, m=VID_EDGE_JP){
   const tx=vidAudioDb(), recs={};
-  for(const [id] of VID_SCENE_ORDER){ try{ const d=await tx('readonly', st=>st.get(`${ns}/nar:${id}`)); if(d && d.blob) recs[id]=d; }catch(e){} }
-  const ids=VID_SCENE_ORDER.map(x=>x[0]).filter(id=>recs[id]);
+  for(const [id] of m.order){ try{ const d=await tx('readonly', st=>st.get(`${ns}/nar:${id}`)); if(d && d.blob) recs[id]=d; }catch(e){} }
+  const ids=m.order.map(x=>x[0]).filter(id=>recs[id]);
   if(!ids.length) return [];
   const texts={}; ids.forEach(id=>texts[id]=String(recs[id].text||'').trim());
   // 1) 覚えた1本（新しいものが優先）
-  const calls=vidCallsGet(), callOf={};
+  const calls=m.getCalls(), callOf={};
   ids.forEach(id=>{ const w=vidNorm(texts[id]); for(let c=calls.length-1;c>=0;c--) if(w && calls[c].includes(w)){ callOf[id]=c; break; } });
   let groups;
   if(ids.every(id=>callOf[id]!==undefined)){
     groups=[]; ids.forEach((id,i)=>{ if(i>0 && callOf[id]===callOf[ids[i-1]]) groups[groups.length-1].push(id); else groups.push([id]); });
-  }else if(ids.every(id=>(recs[id].speed||'normal')==='normal') && vidPartGroups(ids, texts)){
-    groups=vidPartGroups(ids, texts);   // 2) ③の音声①②から取り込んだもの
   }else{
-    groups=vidReplicateGroups(ids, texts);   // 3) 動画の部品と同じ分け方
+    groups=m.groups(ids, texts, ids.every(id=>(recs[id].speed||'normal')==='normal'));   // 2) 覚えた1本が無いとき（市場ごとの分け方）
   }
   return groups.map(g=>({ key:g[0]+'~'+g[g.length-1], ids:g }));
 }
 // 動画の部品に渡す保存先。動画の部品の保存（kessan-viz-audio の kv、鍵は <ns>/<名前>）と同じ場所を読み書きし、読むときに ✂ を入れる
-function vidAudioStore(ns){
+function vidAudioStore(ns, m=VID_EDGE_JP){
   const tx=vidAudioDb();
   const key=k=>k==='bgm' ? '_common/bgm' : `${ns}/${k}`;
   let pieces=null;   // この保存先で1回だけ数える（✂ を動かす・音声を作ると新しい保存先になる）
@@ -3682,10 +3691,10 @@ function vidAudioStore(ns){
     get: async k=>{
       const d=(await tx('readonly', st=>st.get(key(k))))??null;
       if(!d || !d.blob || !String(k).startsWith('nar:')) return d;
-      if(!pieces) pieces=vidEdgePieces(ns);
-      const id=String(k).slice(4), pc=(await pieces).find(p=>p.ids.includes(id)); vidEdgeRowsSoon();
+      if(!pieces) pieces=vidEdgePieces(ns, m);
+      const id=String(k).slice(4), pc=(await pieces).find(p=>p.ids.includes(id)); vidEdgeRowsSoon(m);
       if(!pc) return d;
-      const set=vidEdgeGet()[pc.key]||{};
+      const set=m.getEdges()[pc.key]||{};
       const ms={ head: pc.ids[0]===id ? (set.head||0) : 0, tail: pc.ids[pc.ids.length-1]===id ? (set.tail||0) : 0 };
       if(!ms.head && !ms.tail) return d;
       return Object.assign({}, d, { blob: await vidMutedBlob(d.blob, ms) });
@@ -3707,23 +3716,23 @@ async function vidMutedBlob(blob, ms){
   finally{ ctx.close(); }
 }
 // 1本ずつの ✂ の行（③動画の声・モデルの下）
-let vidEdgeRowsT=null;
-function vidEdgeRowsSoon(){ clearTimeout(vidEdgeRowsT); vidEdgeRowsT=setTimeout(vidRenderEdgeRows, 300); }
-async function vidRenderEdgeRows(){
-  const box=document.getElementById('vidEdgeRows'); if(!box) return;
-  const date=vidEdgeDate(); if(!date){ box.innerHTML=''; return; }
-  const pieces=await vidEdgePieces(`tse/${date}`);
+const vidEdgeRowsT={};
+function vidEdgeRowsSoon(m=VID_EDGE_JP){ clearTimeout(vidEdgeRowsT[m.id]); vidEdgeRowsT[m.id]=setTimeout(()=>vidRenderEdgeRows(m), 300); }
+async function vidRenderEdgeRows(m=VID_EDGE_JP){
+  const box=document.getElementById(m.box); if(!box) return;
+  const ns=m.ns(); if(!ns){ box.innerHTML=''; return; }
+  const pieces=await vidEdgePieces(ns, m);
   if(!pieces.length){ box.innerHTML=''; return; }
-  const name=id=>(VID_SCENE_ORDER.find(x=>x[0]===id)||[id,id])[1], set=vidEdgeGet();
-  const sl=(pk,side,label,v)=>`<label style="display:flex;justify-content:space-between;font-size:11px;color:var(--muted);"><span>${label}</span><b id="vidEdgeV_${pk}_${side}" style="color:var(--accent);">${v}ms</b></label>
-    <input type="range" min="0" max="3000" step="10" value="${v}" style="width:100%;cursor:pointer;margin:0 0 2px;" oninput="document.getElementById('vidEdgeV_${pk}_${side}').textContent=this.value+'ms'" onchange="vidEdgeChanged('${pk}','${side}',this.value)">`;
+  const name=id=>(m.order.find(x=>x[0]===id)||[id,id])[1], set=m.getEdges();
+  const sl=(pk,side,label,v)=>`<label style="display:flex;justify-content:space-between;font-size:11px;color:var(--muted);"><span>${label}</span><b id="vidEdgeV_${m.id}_${pk}_${side}" style="color:var(--accent);">${v}ms</b></label>
+    <input type="range" min="0" max="3000" step="10" value="${v}" style="width:100%;cursor:pointer;margin:0 0 2px;" oninput="document.getElementById('vidEdgeV_${m.id}_${pk}_${side}').textContent=this.value+'ms'" onchange="vidEdgeChanged('${m.id}','${pk}','${side}',this.value)">`;
   box.innerHTML=`<div style="font-size:11px;color:var(--muted);margin:6px 0 2px;">✂ 読み上げの頭・尻の雑音を消す（1本ずつ。消した部分は無音になり、長さ・余韻はそのまま。作ってある音声に入れるので作り直しません。0 で元に戻ります）</div>`+
-    pieces.map((p,i)=>{ const v=set[p.key]||{}, pk=p.key.replace(/[^a-z~]/gi,''), nm=p.ids.length>1 ? `${name(p.ids[0])}〜${name(p.ids[p.ids.length-1])}` : name(p.ids[0]);
+    pieces.map((p,i)=>{ const v=set[p.key]||{}, pk=p.key.replace(/[^a-z0-9~]/gi,''), nm=p.ids.length>1 ? `${name(p.ids[0])}〜${name(p.ids[p.ids.length-1])}` : name(p.ids[0]);
       return `<div style="border:1px solid var(--border);border-radius:6px;padding:4px 8px;margin:4px 0;"><div style="font-size:12px;font-weight:700;">${i+1}本目（${autoEsc(nm)}）</div>${sl(pk,'head','頭（'+autoEsc(name(p.ids[0]))+'の最初）',v.head||0)}${sl(pk,'tail','尻（'+autoEsc(name(p.ids[p.ids.length-1]))+'の最後）',v.tail||0)}</div>`; }).join('');
 }
-function vidEdgeChanged(key, side, val){
-  const o=vidEdgeGet(); o[key]=Object.assign({}, o[key]||{}, { [side]: Math.max(0, parseInt(val,10)||0) }); vidEdgeSet(o);
-  if(typeof vidHandle!=='undefined' && vidHandle) vidMount(true);   // 保存してある音声に入れ直して読み直させる
+function vidEdgeChanged(market, key, side, val){
+  const m=vidEdgeMarket(market), o=m.getEdges(); o[key]=Object.assign({}, o[key]||{}, { [side]: Math.max(0, parseInt(val,10)||0) }); m.setEdges(o);
+  m.remount();   // 保存してある音声に入れ直して読み直させる
 }
 async function autoConcatWavs(b64list, gapMs){
   if(!b64list || b64list.length===0) return { samples:new Float32Array(0), sampleRate:24000 };

@@ -659,6 +659,22 @@ const US_VID_KEY = 'ssgus_video';
 let usVidHandle = null;
 function usVidLoad(){ try{ return usUnentDeep(JSON.parse(localStorage.getItem(US_VID_KEY) || 'null')); }catch(e){ return null; } }   // dot で作った場面の台本に入った &amp; も戻す（2026-12-18）
 function usVidSave(o){ try{ localStorage.setItem(US_VID_KEY, JSON.stringify(o)); }catch(e){ console.warn('米国版の動画の保存に失敗', e); } if(typeof usSyncKick === 'function') usSyncKick(); }
+// ✂ 読み上げの頭・尻の雑音を消す（2026-12-22 すみぽん「米国版にも日本版と同様に」）。仕組みは東証版と同じ（index.html の vidAudioStore・vidRenderEdgeRows）。
+// 決めた長さ（edges）と、読み上げを作ったときの1本ごとの文（calls）は ssgus_video に日付つきで持つ（サーバーにも保存され、別の端末でも同じになる。音声そのものは元のまま）
+const US_EDGE = {
+  id: 'us', box: 'usVidEdgeRows',
+  order: [['cover', 'オープニング'], ['index', '米国3指数'], ['usOthers', US_TAG_OTHERS], ['usAssets', US_TAG_ASSETS], ['news', 'ニュース'], ['usStocks', '個別株'], ['usEarnings1', '決算'], ['summary', 'まとめ'], ['note', 'noteのご案内']],
+  date: () => { const o = usVidLoad(); return (o && o.data && o.data.date) || ''; },
+  ns: () => { const d = US_EDGE.date(); return d ? `tse/us-${d}` : ''; },
+  read: () => { const o = usVidLoad() || {}, d = (o.data && o.data.date) || '', e = o.voiceEdge; return e && e.date === d ? e : { date: d, edges: {}, calls: [] }; },
+  write: (patch) => { const o = usVidLoad(); if(!o || !o.data) return; o.voiceEdge = Object.assign({}, US_EDGE.read(), patch); usVidSave(o); },
+  getEdges: () => US_EDGE.read().edges || {},
+  setEdges: (edges) => US_EDGE.write({ edges }),
+  getCalls: () => US_EDGE.read().calls || [],
+  record: (t) => { const b = vidCallBody(t); US_EDGE.write({ calls: US_EDGE.getCalls().filter(x => x !== b).concat(b).slice(-20) }); },
+  groups: (ids) => [ids],   // 米国版は1回で全部作る（voiceCalls: 1）ので、覚えた1本が無ければ全部で1本
+  remount: () => { if(usVidHandle) usVidMount(true).catch(e => usVidStatus('❌ ' + e.message, 'error')); },
+};
 function usVidStatus(msg, cls){ usStatus('usVidStatus', msg, cls); }
 
 async function usScreenText(){
@@ -890,6 +906,7 @@ async function usVidMountNow(force){
   const el = document.getElementById('usThumbText');
   if(el && saved && saved.thumbEdited && saved.thumbText != null && !el.value) el.value = saved.thumbText;
   if(saved && saved.vthumbEdited && Array.isArray(saved.vthumb)) [1, 2].forEach((i) => { const v = document.getElementById('usVThumb' + i); if(v && !v.value) v.value = saved.vthumb[i - 1] || ''; });
+  vidEdgeRowsSoon(US_EDGE);   // ✂ 1本ずつの行
   if(!saved || !saved.data) return;
   if(usVidHandle && !force) return;
   const KV = await vidLoadLib();
@@ -907,7 +924,8 @@ async function usVidMountNow(force){
   const props = {
     data, settings: await ntApplyTse(saved.settings || null, 'us'), namespace: 'us-' + data.date,   // 最後の note の案内（index.html の ntApplyTse）
     controlsEl: document.getElementById('usVidControls'),
-    tts: (t) => KV.tse.fetchTts('/api/tts', voice(), model())(t),
+    tts: (t) => { US_EDGE.record(t); return KV.tse.fetchTts('/api/tts', voice(), model())(t); },   // どの場面が同じ1本か覚える（✂ を1本ずつ入れるため）
+    audioStore: vidAudioStore('tse/us-' + data.date, US_EDGE),   // ✂ 頭・尻の雑音：保存してある音声に、読むときに入れる（毎回新しく渡して読み直させる）
     transcribe: async (blob) => {
       const res = await fetch('/api/transcribe?lang=ja', { method: 'POST', headers: { 'Content-Type': blob.type || 'audio/wav' }, body: blob });
       let d = {}; try{ d = await res.json(); }catch(e){}
