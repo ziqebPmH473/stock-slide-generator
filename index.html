@@ -3614,13 +3614,17 @@ function autoMuteEdges(s, sr, ms){
   for(let k=0;k<f;k++){ const g=k/f; if(head && a+k<b) s[a+k]*=g; if(tail && b-1-k>=a) s[b-1-k]*=g; }
   return s;
 }
-const VID_SCENE_ORDER=[['cover','オープニング'],['index','指数'],['contrib','寄与度'],['sectors','業種'],['rise','値上がり率'],['fall','値下がり率'],['trading','売買代金'],['news','ニュース'],['summary','まとめ']];
+const VID_SCENE_ORDER=[['cover','オープニング'],['index','指数'],['contrib','寄与度'],['sectors','業種'],['rise','値上がり率'],['fall','値下がり率'],['trading','売買代金'],['news','ニュース'],['summary','まとめ'],['note','noteのご案内']];
 // 東証版と米国版の違い（場面の並び・日付・覚える場所・行を出す場所）。下の関数は m に渡されたほうで動く（省けば東証版。米国版は us.js の US_EDGE。2026-12-22）
 const VID_EDGE_JP={
   id:'jp', order:VID_SCENE_ORDER, box:'vidEdgeRows',
   ns:()=>{ const d=vidEdgeDate(); return d ? `tse/${d}` : ''; },
   getEdges:()=>vidEdgeGet(), setEdges:o=>vidEdgeSet(o), getCalls:()=>vidCallsGet(),
-  groups:(ids,texts,normal)=>(normal && vidPartGroups(ids,texts)) || vidReplicateGroups(ids,texts),   // ③の音声①②から取り込んだもの → 動画の部品と同じ分け方
+  // ③の音声①②から取り込んだもの（note の案内は③の台本に無く、部品が別の1本で作る）→ 動画の部品と同じ分け方
+  groups:(ids,texts,normal)=>{
+    const body=ids.filter(id=>id!=='note'), g=normal && body.length ? vidPartGroups(body,texts) : null;
+    return g ? g.concat(body.length<ids.length ? [['note']] : []) : vidReplicateGroups(ids,texts);
+  },
   remount:()=>{ if(typeof vidHandle!=='undefined' && vidHandle) vidMount(true); },
 };
 const vidEdgeMarket=id=>id==='us' ? US_EDGE : VID_EDGE_JP;
