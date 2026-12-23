@@ -4,7 +4,7 @@ dot（ChatGPT）がツールのボタンを押すための道具（2026-12-03）
 
   python3 tools/bot/ssg.py day                                   … 今日の dot の保存の様子（版・次に押すボタン・回数）
   python3 tools/bot/ssg.py press "① データ取得"
-  python3 tools/bot/ssg.py press "📋 ChatGPT分析プロンプト"      … プロンプトの全文を表示し、prompt.txt にも保存
+  python3 tools/bot/ssg.py press "📋 ChatGPT分析プロンプト"      … プロンプトの全文は prompt.txt だけに保存（画面には出さない。出すときは --show）
   python3 tools/bot/ssg.py press "📋 貼付（ファクトチェックのレポート）" --text-file result.txt
   python3 tools/bot/ssg.py press "📝 記録（FCCKの結果）" --text-file fcck.txt [--no-issues]
   python3 tools/bot/ssg.py press "📋 作成" --group script          … ①台本（--group rest で ②サムネ/X・③スライド文章）
@@ -21,7 +21,7 @@ dot（ChatGPT）がツールのボタンを押すための道具（2026-12-03）
   米国版（2026-12-12）：ボタンの名前が「米国版 」で始まるものは米国版の作業（日付は取引が終わっている直近の米国の取引日。自動で決まる）
   python3 tools/bot/ssg.py us-day                                  … 米国版の dot の保存の様子（版・次に書き戻すもの・回数）
   python3 tools/bot/ssg.py press "米国版 ① データ取得" [--fx latest] [--btc latest]   … ドル円・ビットコインを取った時点の最新に（省略時は人が画面の ⚙設定で選んだもの。無ければ米国の取引終了時点）
-  python3 tools/bot/ssg.py press "米国版 📋 AI収集プロンプト"      … プロンプトの全文を表示し、prompt.txt にも保存
+  python3 tools/bot/ssg.py press "米国版 📋 AI収集プロンプト"      … プロンプトの全文は prompt.txt だけに保存
   python3 tools/bot/ssg.py press "米国版 📋 貼付（AIのレポート）" --text-file report.json
   python3 tools/bot/ssg.py press "米国版 📝 記録（FCCKの結果）" --text-file fcck.txt [--no-issues]
   python3 tools/bot/ssg.py press "米国版 ↩ FC を取り消す"          … 東証版と同じ（2回目の FC をやめて、終わった時点に戻す）
@@ -31,10 +31,14 @@ dot（ChatGPT）がツールのボタンを押すための道具（2026-12-03）
 
 ・接続先は環境変数 SSG_BOT_BASE、合言葉は SSG_CF_CLIENT_ID / SSG_CF_CLIENT_SECRET（値は表示しない）。
 ・押す前に今の版を読み、その版を baseRev として送る。通信の失敗のやり直しは同じ印（requestId）で送るので二重にならない。
+・press の出力は2つに分ける（2026-12-23。Codex が長い全文を読まずに済むように）：
+  prompt.txt＝プロンプトの全文だけ（プロンプトを出すボタンのときだけできる）／status.txt＝結果だけ（画面に出るものと同じ。警告・次のボタン・prompt.txt の字数・バイト数・sha256）。
+  前の prompt.txt・status.txt は押す前に必ず消す（失敗したときに、前のプロンプトを取り違えて渡さないように）。
 ・止められたとき（順番違い・休場日・権限・版の食い違い）は理由を出して終了コード 1。
 """
 import argparse
 import base64
+import hashlib
 import json
 import os
 import sys
@@ -73,8 +77,20 @@ def call(method, path, body=None):
     return 0, {"ok": False, "error": f"通信できませんでした：{last}"}
 
 
+PROMPT_FILE, STATUS_FILE = "prompt.txt", "status.txt"
+pressing = False
+
+
+def write_text(name, text):
+    with open(name, "w", encoding="utf-8", newline="") as f:
+        f.write(text)
+
+
 def fail(msg):
-    print("止まりました：" + msg, flush=True)
+    line = "止まりました：" + msg
+    if pressing:
+        write_text(STATUS_FILE, line + "\n")
+    print(line, flush=True)
     sys.exit(1)
 
 
@@ -112,12 +128,22 @@ def main():
     p = sub.add_parser("press")
     p.add_argument("button")
     p.add_argument("--text-file")
+    p.add_argument("--show", action="store_true", help="プロンプトの全文を画面にも出す")
     p.add_argument("--no-issues", action="store_true")
     p.add_argument("--group", choices=["fc", "script", "rest"])
     p.add_argument("--image")
     p.add_argument("--fx", choices=["close", "latest"])
     p.add_argument("--btc", choices=["close", "latest"])
     a = ap.parse_args()
+    if a.cmd == "press":
+        global pressing
+        pressing = True
+        for name in (a.text_file, a.image):
+            if name and os.path.abspath(name) in (os.path.abspath(PROMPT_FILE), os.path.abspath(STATUS_FILE)):
+                fail(f"{os.path.basename(name)} はこの道具が書くファイルです。書き戻す文は別の名前のファイルにしてください")
+        for name in (PROMPT_FILE, STATUS_FILE):   # 前のボタンのものを残さない
+            if os.path.exists(name):
+                os.remove(name)
 
     us = a.cmd.startswith("us-") or (a.cmd == "press" and a.button.startswith("米国版 "))
     today, day = today_and_day(us)
@@ -192,11 +218,15 @@ def main():
     if not (st == 200 and r.get("ok")):
         fail(f"「{a.button}」HTTP {st}：{r.get('error', '')}")
     prompt = r.pop("prompt", None)
-    print(json.dumps(r, ensure_ascii=False, indent=2))
     if prompt:
-        with open("prompt.txt", "w", encoding="utf-8") as f:
-            f.write(prompt)
-        print(f"\n===== プロンプト（{len(prompt)}字。prompt.txt にも保存。このまま使ってください）=====\n{prompt}\n===== ここまで =====")
+        write_text(PROMPT_FILE, prompt)
+        raw = prompt.encode("utf-8")
+        r["promptFile"] = {"name": PROMPT_FILE, "chars": len(prompt), "bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest()[:16]}
+    status = json.dumps(r, ensure_ascii=False, indent=2)
+    write_text(STATUS_FILE, status + "\n")
+    print(status)
+    if prompt and a.show:
+        print(f"\n===== プロンプト =====\n{prompt}\n===== ここまで =====")
 
 
 if __name__ == "__main__":
