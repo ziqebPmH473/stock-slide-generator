@@ -747,9 +747,21 @@ function usParseScreenText(text){
   return { headline: String(o.headline || '').trim(), summary: { feature: String(o.feature || '').trim(), closing: String(o.closing || '').trim() || null, points: (Array.isArray(o.points) ? o.points : []).slice(0, 3).map(x => ({ title: String(x.title || '').trim(), body: String(x.body || '').trim() })).filter(x => x.title) } };
 }
 // 動画のデータ（ssgus_video に置く形）を作る。AI は呼ばない。台本のその区切りが前と同じなら、前の文と音声の長さを引き継ぐ（東証版の vidBuild と同じ）
+// ③動画の「ニュースの文言」で手で直した分（2026-12-24 すみぽん「間違えて国旗に変換された場合に修正できないと困る」）を、ニュースの場面に入れる。
+// edits は { レポートの見出し: { title, flag, body } }（直した項目だけ）。見出しで覚えるので、動画のデータを作り直しても残り、別のニュースには付かない。
+// src・srcBody は元の見出し・本文（↺ で戻す用）。title があるときは flag も必ずあり、部品はそのとおりに出す（自動で国旗にしない）
+function usApplyNewsEdit(news, edits){
+  return (news || []).map(n => {
+    const src = n.src ?? n.title, srcBody = n.srcBody ?? n.body, e = Object.prototype.hasOwnProperty.call(edits || {}, src) ? edits[src] : {};
+    const out = { title: e.title ?? src, body: e.body ?? srcBody, src, srcBody };
+    if(e.title != null) out.flag = !!e.flag;
+    return out;
+  });
+}
 function usVidNext(prev, builtAt){
   prev = prev || {};
   const data = usTseData();
+  data.news = usApplyNewsEdit(data.news, prev.newsEdit);
   if(prev.data && prev.data.date === data.date){ data.headline = prev.data.headline || ''; data.summary = prev.data.summary || null; }
   if(!data.headline) data.headline = ssgHeadlineFallback(data);   // 台本の1文目は使わない（2026-12-10。assets/ssg-core.js）
   if(data.summary && data.summary.auto) data.summary = null;   // 仮のまとめは、いまの台本から作り直す
@@ -775,7 +787,7 @@ function usApplyScreen(cur, sc){
   return cur;
 }
 
-const api = { usAssetsNote, usCardWhen, usNyCloseMin, usNyCloseHm, US_DEFAULT_SET, US_TAG_OTHERS, US_TAG_ASSETS, US_SCRIPT_TAGS, US_TAG_ALIAS, US_TAG_RE, US_SCENE_LABEL, US_EARN_PER_PAGE, usFut, usN, usFmt, usPct, usSign, usCls, usRev, usCap, usDateJa, US_W_ICON, usW, US_TIMING, usHourJa, usJa, usNoClass, usWeather, usSaneActual, usEarnRows, usPickedEarn, usShownEarn, usDroppedEarn, usEarnMove, usEarnRank, usNewsCandidates, usMaxEarn, usDow, usAddDays, usLocal, usOsakaDay, usNyDay, usFixed, usFetchedJst, usDataText, US_COLLECT_PROMPT, usParseReport, usStockItems, usReportText, usResources, usScriptPrompt, US_SNS_PROMPT, usStripBlank, usFixedTags, usScriptBody, usScriptChars, usScriptSections, usVideoData, US_NAR_MAP, US_READINGS, usReading, usNarration, usOrderByMention, usTseData, US_SCREEN_PROMPT, usSummaryFallback, usCollectPrompt, usFactCheckPrompt, usSnsFromAnswer, usScreenResources, usParseScreenText, usVidNext, usApplyScreen, usUnent, usUnentAmp, usUnentDeep };
+const api = { usApplyNewsEdit, usAssetsNote, usCardWhen, usNyCloseMin, usNyCloseHm, US_DEFAULT_SET, US_TAG_OTHERS, US_TAG_ASSETS, US_SCRIPT_TAGS, US_TAG_ALIAS, US_TAG_RE, US_SCENE_LABEL, US_EARN_PER_PAGE, usFut, usN, usFmt, usPct, usSign, usCls, usRev, usCap, usDateJa, US_W_ICON, usW, US_TIMING, usHourJa, usJa, usNoClass, usWeather, usSaneActual, usEarnRows, usPickedEarn, usShownEarn, usDroppedEarn, usEarnMove, usEarnRank, usNewsCandidates, usMaxEarn, usDow, usAddDays, usLocal, usOsakaDay, usNyDay, usFixed, usFetchedJst, usDataText, US_COLLECT_PROMPT, usParseReport, usStockItems, usReportText, usResources, usScriptPrompt, US_SNS_PROMPT, usStripBlank, usFixedTags, usScriptBody, usScriptChars, usScriptSections, usVideoData, US_NAR_MAP, US_READINGS, usReading, usNarration, usOrderByMention, usTseData, US_SCREEN_PROMPT, usSummaryFallback, usCollectPrompt, usFactCheckPrompt, usSnsFromAnswer, usScreenResources, usParseScreenText, usVidNext, usApplyScreen, usUnent, usUnentAmp, usUnentDeep };
 const out = {};
 for(const [k, v] of Object.entries(api)) out[k] = typeof v === 'function' ? function(){ US = E.state(); US_NAMES = E.names() || {}; return v.apply(this, arguments); } : v;
 return out;

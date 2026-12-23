@@ -12,7 +12,7 @@ const US_STATE_KEY = 'ssgus_state';
 const US_SET_KEY = 'ssgus_settings';
 // 画面と dot で同じもの（数字の表し方・候補の選び方・プロンプト・動画のデータの組み立て）は assets/us-core.js（2026-12-12）
 const USC = UsCore.make({ state: () => US, settings: () => usSettings(), names: () => US_NAMES, dict: () => window.MEIGARA_DICT, core: globalThis });
-const { US_DEFAULT_SET, US_TAG_OTHERS, US_TAG_ASSETS, US_SCRIPT_TAGS, US_TAG_ALIAS, US_TAG_RE, US_SCENE_LABEL, US_EARN_PER_PAGE, usFut, usN, usFmt, usPct, usSign, usCls, usRev, usCap, usDateJa, US_W_ICON, usW, US_TIMING, usHourJa, usJa, usNoClass, usWeather, usSaneActual, usEarnRows, usPickedEarn, usShownEarn, usDroppedEarn, usEarnMove, usEarnRank, usNewsCandidates, usMaxEarn, usDow, usAddDays, usLocal, usOsakaDay, usNyDay, usFixed, usFetchedJst, usDataText, US_COLLECT_PROMPT, usParseReport, usStockItems, usReportText, usResources, usScriptPrompt, US_SNS_PROMPT, usStripBlank, usFixedTags, usScriptBody, usScriptChars, usScriptSections, usVideoData, US_NAR_MAP, US_READINGS, usReading, usNarration, usOrderByMention, usTseData, US_SCREEN_PROMPT, usSummaryFallback, usCollectPrompt, usFactCheckPrompt, usSnsFromAnswer, usScreenResources, usParseScreenText, usVidNext, usApplyScreen, usNyCloseMin, usUnent, usUnentAmp, usUnentDeep } = USC;
+const { usApplyNewsEdit, US_DEFAULT_SET, US_TAG_OTHERS, US_TAG_ASSETS, US_SCRIPT_TAGS, US_TAG_ALIAS, US_TAG_RE, US_SCENE_LABEL, US_EARN_PER_PAGE, usFut, usN, usFmt, usPct, usSign, usCls, usRev, usCap, usDateJa, US_W_ICON, usW, US_TIMING, usHourJa, usJa, usNoClass, usWeather, usSaneActual, usEarnRows, usPickedEarn, usShownEarn, usDroppedEarn, usEarnMove, usEarnRank, usNewsCandidates, usMaxEarn, usDow, usAddDays, usLocal, usOsakaDay, usNyDay, usFixed, usFetchedJst, usDataText, US_COLLECT_PROMPT, usParseReport, usStockItems, usReportText, usResources, usScriptPrompt, US_SNS_PROMPT, usStripBlank, usFixedTags, usScriptBody, usScriptChars, usScriptSections, usVideoData, US_NAR_MAP, US_READINGS, usReading, usNarration, usOrderByMention, usTseData, US_SCREEN_PROMPT, usSummaryFallback, usCollectPrompt, usFactCheckPrompt, usSnsFromAnswer, usScreenResources, usParseScreenText, usVidNext, usApplyScreen, usNyCloseMin, usUnent, usUnentAmp, usUnentDeep } = USC;
 let US = { data: null, report: '', parsed: null, script: '', snsThumb: '', snsX: '', step: '1' };
 
 // ---------- 保存 ----------
@@ -899,6 +899,56 @@ async function usThumbImage(text){
   finally{ box.innerHTML = ''; }
 }
 
+// ---------- ニュースの文言（2026-12-24 すみぽん「文言の修正はできるようにして。間違えて国旗に変換された場合に修正できないと困る」）----------
+// ニュースのスライドの見出し・国旗のあり／なし・本文を、③動画で直す。直した分は ssgus_video の newsEdit（サーバーにも保存）。②のレポートと台本は変えない
+function usNewsAuto(src){ const f = window.KessanViz && KessanViz.tse && KessanViz.tse.stripUs; return f ? f(src) : null; }   // 国旗にするときの残りの文。しないなら null
+function usNewsNow(n){ const a = usNewsAuto(n.src ?? n.title); return n.flag === undefined ? { flag: a !== null, title: a ?? n.title } : { flag: n.flag, title: n.title }; }
+function usNewsRender(){
+  const box = document.getElementById('usNewsEdit'); if(!box) return;
+  const o = usVidLoad() || {}, news = ((o.data && o.data.news) || []).slice(0, 5);
+  const sig = JSON.stringify(news.map(n => n.src ?? n.title));
+  if(box.dataset.sig !== sig){
+    box.dataset.sig = sig;
+    box.innerHTML = !news.length ? '' : `<div class="auto-row"><strong>ニュースの文言</strong><span class="mut">ニュースのスライドの見出しと本文を直せます（動画と画像投稿に反映。台本・読み上げは変わりません）。「🇺🇸 国旗」を外すと、先頭が「米」の文字に戻ります。</span></div>`
+      + news.map((n, i) => `<div class="auto-row" style="align-items:flex-start;">
+        <label style="white-space:nowrap;min-height:32px;display:inline-flex;align-items:center;gap:4px;"><input type="checkbox" id="usNewsF${i}" onchange="usNewsChanged(${i}, 'flag')"> 国旗</label>
+        <div style="flex:1;min-width:220px;"><input id="usNewsT${i}" type="text" aria-label="見出し" onchange="usNewsChanged(${i}, 'title')" style="width:100%;box-sizing:border-box;">
+        <textarea id="usNewsB${i}" rows="2" aria-label="本文" onchange="usNewsChanged(${i}, 'body')" style="width:100%;box-sizing:border-box;min-height:44px;margin-top:4px;"></textarea></div>
+        <button class="btn-mini" onclick="usNewsReset(${i})" title="直した見出し・国旗・本文を捨てて、元に戻す">↺ 元に戻す</button></div>`).join('');
+  }
+  // 書いている途中の欄は触らない
+  const set = (id, v) => { const el = document.getElementById(id); if(el && el !== document.activeElement) el.value = v; };
+  news.forEach((n, i) => { const c = usNewsNow(n), f = document.getElementById('usNewsF' + i); if(f) f.checked = c.flag; set('usNewsT' + i, c.title); set('usNewsB' + i, n.body || ''); });
+}
+function usNewsSave(i, patch){
+  const o = usVidLoad(), n = o && o.data && (o.data.news || [])[i]; if(!n) return;
+  const src = n.src ?? n.title, all = Object.assign({}, o.newsEdit);
+  const e = patch ? Object.assign({}, all[src], patch) : {};
+  for(const k of Object.keys(e)) if(e[k] === undefined) delete e[k];
+  if(Object.keys(e).length) all[src] = e; else delete all[src];
+  o.newsEdit = all; o.data.news = usApplyNewsEdit(o.data.news, all);
+  usVidSave(o); usNewsRender();
+  usVidMount(true).catch(err => usVidStatus('❌ ' + err.message, 'error'));
+}
+function usNewsChanged(i, what){
+  const o = usVidLoad(), n = o && o.data && (o.data.news || [])[i]; if(!n) return;
+  const T = document.getElementById('usNewsT' + i), B = document.getElementById('usNewsB' + i), F = document.getElementById('usNewsF' + i);
+  if(!usGuardField('usNews', 'ニュースの文言を直す', '')){ const c = usNewsNow(n); T.value = c.title; B.value = n.body || ''; F.checked = c.flag; return; }
+  const src = n.src ?? n.title, srcBody = n.srcBody ?? n.body, auto = usNewsAuto(src);
+  if(what === 'body'){ const b = B.value.trim(); B.value = b || srcBody; usNewsSave(i, { body: b && b !== srcBody ? b : undefined }); return; }
+  const flag = F.checked; let t = T.value.trim();
+  if(what === 'flag' && t){
+    if(flag) t = t === src ? (auto ?? t) : (usNewsAuto(t) ?? t);              // 付ける：先頭の「米」を外す（米中などはそのまま）
+    else if(t === auto) t = src;                                              // 外す：元の見出しに戻す
+    else if(/^米/.test(src) && !/^米/.test(t)) t = '米' + t;                  // 直した見出しなら「米」を付け直す
+  }
+  if(!t) t = flag ? (auto ?? src) : src;   // 空にしたら元の見出し
+  T.value = t;
+  const same = flag === (auto !== null) && t === (auto ?? src);               // 自動と同じなら、直した印は残さない
+  usNewsSave(i, same ? { title: undefined, flag: undefined } : { title: t, flag });
+}
+function usNewsReset(i){ if(usGuardField('usNews', 'ニュースの文言を直す', '')) usNewsSave(i, null); }
+
 // 東証版の vidMount と同じ順番待ち（サムネを画像にする renderTarget を同時に使わない）を通して描く
 function usVidMount(force){ return (typeof vidQueue === 'function' ? vidQueue : (fn => fn()))(() => usVidMountNow(force)); }
 async function usVidMountNow(force){
@@ -907,9 +957,10 @@ async function usVidMountNow(force){
   if(el && saved && saved.thumbEdited && saved.thumbText != null && !el.value) el.value = saved.thumbText;
   if(saved && saved.vthumbEdited && Array.isArray(saved.vthumb)) [1, 2].forEach((i) => { const v = document.getElementById('usVThumb' + i); if(v && !v.value) v.value = saved.vthumb[i - 1] || ''; });
   vidEdgeRowsSoon(US_EDGE);   // ✂ 1本ずつの行
-  if(!saved || !saved.data) return;
+  if(!saved || !saved.data){ usNewsRender(); return; }
   if(usVidHandle && !force) return;
   const KV = await vidLoadLib();
+  usNewsRender();   // ニュースの文言の欄（国旗の判定に部品を使うので、読み込んだあと）
   const thumbs = { h: await usThumbImage(usThumbText()), v: await usVThumbImage(usVThumbTexts(), saved.data.date) };
   usThumbPreview(thumbs);
   const data = usSummaryFallback(Object.assign({}, saved.data, { thumbnail: thumbs.h, thumbnail_portrait: thumbs.v }));   // 前に作った動画のデータでも、まとめの場面を出す
