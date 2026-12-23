@@ -3773,6 +3773,13 @@ function vidEdgeChanged(market, key, side, val){
   const m=vidEdgeMarket(market), o=m.getEdges(); o[key]=Object.assign({}, o[key]||{}, { [side]: Math.max(0, parseInt(val,10)||0) }); m.setEdges(o);
   m.remount();   // 保存してある音声に入れ直して読み直させる
 }
+// 場面ごとの ↻（動画の部品のボタン）も、押したら確認を出す（2026-12-23 すみぽん「間違えて押したら困る」）。＋（まだ無い音声を作る）は聞かない
+document.addEventListener('click', e=>{
+  const b=e.target && e.target.closest && e.target.closest('#vidControls button, #usVidControls button');
+  if(!b || b.disabled || b.hasAttribute('data-acl-off') || (b.textContent||'').trim()!=='↻' || !/^この場面の音声/.test(b.title||'')) return;
+  const t=((b.parentElement.querySelector('label')||{}).textContent||'この場面').trim();
+  if(!confirm(`「${t}」の音声を作り直しますか？\n今の音声は新しい音声に置き換わり、元に戻せません。`)){ e.preventDefault(); e.stopImmediatePropagation(); }
+}, true);
 // 読み上げ1本だけを作り直す（2026-12-23 すみぽん「おかしいところを含む1本だけ再生成したい」）
 // ・部品の「🔊 音声生成」は、保存先に音声が無い場面だけを作る。その1本の場面だけ「無い」と見せる保存先を渡して押し、1回の読み上げで作らせる
 // ・前の音声は消さない（新しい音声が入ったときに置き換わる）ので、失敗したら前の音声のまま
@@ -3786,6 +3793,8 @@ async function vidPieceRegen(market, idsCsv){
   const wait=async(f,ms)=>{ const end=Date.now()+ms; for(;;){ if(f()) return true; if(Date.now()>end) return false; await new Promise(r=>setTimeout(r,100)); } };
   const b0=genBtn(); if(!handle() || !b0){ status('❌ 先に動画のデータを作ってください'); return; }
   if(b0.disabled){ status('❌ いま読み上げを作っています。終わってから押してください'); return; }
+  const nm=id=>(m.order.find(x=>x[0]===id)||[id,id])[1];
+  if(!confirm(`「${nm(ids[0])}${ids.length>1?'〜'+nm(ids[ids.length-1]):''}」の音声を作り直しますか？\n今の音声は新しい音声に置き換わり、元に戻せません。`)) return;
   vidPieceBusy=true; vidRenderEdgeRows(m);
   const base=vidAudioStore(ns, m), hide=new Set(ids.map(id=>'nar:'+id)), n=ids.length;
   const store={ get:k=>hide.has(k) ? Promise.resolve(null) : base.get(k), put:(k,v)=>base.put(k,v).then(()=>{ hide.delete(k); }), del:k=>base.del(k) };
@@ -3875,6 +3884,7 @@ async function autoGenerateTts(btn, only){
     const was=AutoState.ttsTexts || (AutoState.ttsText===text ? parts : []);   // 残すほうの音声の元の文（台本をあとで直していても、音声の元の文で覚える）
     texts=parts.map((t,i)=>i===redo ? t : was[i]);
   }
+  if((AutoState.ttsParts||[]).length && !confirm(`${redo==null?'音声を全部':only===1?'音声②だけを':'音声①だけを'}作り直しますか？\n今の音声は新しい音声に置き換わり、元に戻せません。`)) return;   // 間違えて押したとき用（2026-12-23 すみぽん）
   autoSyncScriptFinal();   // ⑤出力の台本枠へ、音声①②をまとめた全文を反映
   const voice=document.getElementById('autoTtsVoice').value;
   const model=document.getElementById('autoTtsModel').value;
