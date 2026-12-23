@@ -343,6 +343,10 @@ body.mode-full .auto-only { display:none !important; }
 /* ⑥動画の場面ごとの台本は2行で足りる */
 #tabAuto #vidControls textarea { min-height:0 !important; }
 /* ⑥動画の操作部（白地）に差し込んだツールの欄（声・音声モデル・チャートの期間）を白地に合わせる */
+/* 読み上げの何本目かの目印（vidMarkPieces が付ける）。奇数本目＝青、偶数本目＝橙 */
+[data-vpiece="1"] { --vp:#2563eb; --vpbg:#dbeafe; } [data-vpiece="0"] { --vp:#c2410c; --vpbg:#ffedd5; }
+.vpiece-row { box-shadow:inset 4px 0 0 var(--vp); padding-left:12px !important; }
+.vpiece-row[data-vphead]::before { content:attr(data-vphead); display:block; margin:0 0 6px -12px; padding:5px 12px; background:var(--vpbg); color:var(--vp); border-left:4px solid var(--vp); font-size:13px; font-weight:700; }
 #vidControls #blkTtsVoice { margin-top:0 !important; width:440px; max-width:100%; }
 #vidControls #blkTtsVoice label, #vidControls #vidMonthsBox { color:#64748b !important; }
 #vidControls #blkTtsVoice select, #vidControls #vidMonthsBox select { background:#fff !important; color:#1f2937 !important; border-color:#cbd5e1 !important; padding:4px 6px !important; font-size:12px !important; }
@@ -3722,17 +3726,48 @@ async function vidMutedBlob(blob, ms){
 // 1本ずつの ✂ の行（③動画の声・モデルの下）
 const vidEdgeRowsT={};
 function vidEdgeRowsSoon(m=VID_EDGE_JP){ clearTimeout(vidEdgeRowsT[m.id]); vidEdgeRowsT[m.id]=setTimeout(()=>vidRenderEdgeRows(m), 300); }
+// 読み上げの切れ目を見せる（2026-12-23 すみぽん「音声1と2の切れ目がわかるように」）：台本の表に「ここから n本目」と色を付け、動画の何分何秒かも出す
+const vidMmss=t=>`${Math.floor(Math.round(t)/60)}:${String(Math.round(t)%60).padStart(2,'0')}`;
+// 1本ずつの、動画の中での始まりと終わり（秒）。数えられなければ null
+function vidPieceTimes(m, pieces){
+  try{
+    const us=m.id==='us', o=us?usVidLoad():vidLoadSaved(), T=window.KessanViz.tse;
+    const thumb=us ? usThumbText() : ((document.getElementById('thumbInput')||{}).value||'').trim();
+    let data=Object.assign({}, o.data, { thumbnail:thumb?'x':null }); if(us) data=usSummaryFallback(data);
+    const st=T.ensureSettings(ntForSeconds(o.settings||null, us?'us':'jp'), data.market), all=T.seconds(data, st);
+    // その場面から後ろを全部「出さない」にした長さ＝その場面の始まり（next=1 なら次の場面の始まり＝その場面の終わり）
+    const at=(id,next)=>{ const i=st.scenes.findIndex(x=>x.id===id)+next; return i<next ? all : T.seconds(data, Object.assign({}, st, { scenes:st.scenes.map((x,k)=>k<i?x:Object.assign({}, x, { enabled:false })) })); };
+    return pieces.map(p=>[ at(p.ids[0],0), at(p.ids[p.ids.length-1],1) ]);
+  }catch(e){ return null; }
+}
+// 台本の表（動画の部品が描く）の行に目印の属性だけを付ける（中の要素は足さない）
+function vidMarkPieces(m, pieces, heads){
+  const us=m.id==='us', root=document.getElementById(us?'usVidControls':'vidControls'); if(!root) return;
+  const o=us?usVidLoad():vidLoadSaved(), T=window.KessanViz&&window.KessanViz.tse; if(!T) return;
+  const titles={}; T.ensureSettings((o&&o.settings)||null, o&&o.data&&o.data.market).scenes.forEach(x=>{ titles[x.title]=x.id; });
+  for(const ta of root.querySelectorAll('textarea[placeholder="この場面で読む台本"]')){
+    const row=ta.parentElement, id=titles[((row.querySelector('label')||{}).textContent||'').trim()];
+    const i=pieces.length>1 ? pieces.findIndex(p=>p.ids.includes(id)) : -1;
+    row.classList.toggle('vpiece-row', i>=0);
+    if(i<0){ row.removeAttribute('data-vpiece'); row.removeAttribute('data-vphead'); continue; }
+    row.setAttribute('data-vpiece', (i+1)%2);
+    if(pieces[i].ids[0]===id) row.setAttribute('data-vphead', '🔊 ここから '+heads[i]); else row.removeAttribute('data-vphead');
+  }
+}
 async function vidRenderEdgeRows(m=VID_EDGE_JP){
   const box=document.getElementById(m.box); if(!box) return;
   const ns=m.ns(); if(!ns){ box.innerHTML=''; return; }
   const pieces=await vidEdgePieces(ns, m);
-  if(!pieces.length){ box.innerHTML=''; return; }
+  if(!pieces.length){ box.innerHTML=''; vidMarkPieces(m, [], []); return; }
   const name=id=>(m.order.find(x=>x[0]===id)||[id,id])[1], set=m.getEdges();
+  const times=vidPieceTimes(m, pieces);
+  const heads=pieces.map((p,i)=>`${i+1}本目（${p.ids.length>1 ? `${name(p.ids[0])}〜${name(p.ids[p.ids.length-1])}` : name(p.ids[0])}）${times ? `　動画の ${vidMmss(times[i][0])}〜${vidMmss(times[i][1])}` : ''}`);
+  vidMarkPieces(m, pieces, heads);
   const sl=(pk,side,label,v)=>`<label style="display:flex;justify-content:space-between;font-size:11px;color:var(--muted);"><span>${label}</span><b id="vidEdgeV_${m.id}_${pk}_${side}" style="color:var(--accent);">${v}ms</b></label>
     <input type="range" min="0" max="3000" step="10" value="${v}" style="width:100%;cursor:pointer;margin:0 0 2px;" oninput="document.getElementById('vidEdgeV_${m.id}_${pk}_${side}').textContent=this.value+'ms'" onchange="vidEdgeChanged('${m.id}','${pk}','${side}',this.value)">`;
   box.innerHTML=`<div style="font-size:11px;color:var(--muted);margin:6px 0 2px;">✂ 読み上げの頭・尻の雑音を消す（1本ずつ。消した部分は無音になり、長さ・余韻はそのまま。作ってある音声に入れるので作り直しません。0 で元に戻ります）</div>`+
-    pieces.map((p,i)=>{ const v=set[p.key]||{}, pk=p.key.replace(/[^a-z0-9~]/gi,''), nm=p.ids.length>1 ? `${name(p.ids[0])}〜${name(p.ids[p.ids.length-1])}` : name(p.ids[0]);
-      return `<div style="border:1px solid var(--border);border-radius:6px;padding:4px 8px;margin:4px 0;"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:12px;font-weight:700;"><span>${i+1}本目（${autoEsc(nm)}）</span>${pieces.length>1 ? `<button class="btn-mini" style="color:var(--accent);border-color:var(--accent);" data-btn="${m.id==='us'?'米国版 ':''}動画：音声生成" ${vidPieceBusy?'disabled':''} onclick="vidPieceRegen('${m.id}','${p.ids.join(',')}')" title="この1本に入っている場面の音声だけを作り直す（読み上げ1回。ほかの音声はそのまま）">↻ この1本だけ作り直す</button>` : ''}</div>${sl(pk,'head','頭（'+autoEsc(name(p.ids[0]))+'の最初）',v.head||0)}${sl(pk,'tail','尻（'+autoEsc(name(p.ids[p.ids.length-1]))+'の最後）',v.tail||0)}</div>`; }).join('');
+    pieces.map((p,i)=>{ const v=set[p.key]||{}, pk=p.key.replace(/[^a-z0-9~]/gi,'');
+      return `<div ${pieces.length>1?`data-vpiece="${(i+1)%2}"`:''} style="border:1px solid var(--border);${pieces.length>1?'border-left:4px solid var(--vp);':''}border-radius:6px;padding:4px 8px;margin:4px 0;"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:12px;font-weight:700;"><span style="${pieces.length>1?'color:var(--vp);':''}">${autoEsc(heads[i])}</span>${pieces.length>1 ? `<button class="btn-mini" style="color:var(--accent);border-color:var(--accent);" data-btn="${m.id==='us'?'米国版 ':''}動画：音声生成" ${vidPieceBusy?'disabled':''} onclick="vidPieceRegen('${m.id}','${p.ids.join(',')}')" title="この1本に入っている場面の音声だけを作り直す（読み上げ1回。ほかの音声はそのまま）">↻ この1本だけ作り直す</button>` : ''}</div>${sl(pk,'head','頭（'+autoEsc(name(p.ids[0]))+'の最初）',v.head||0)}${sl(pk,'tail','尻（'+autoEsc(name(p.ids[p.ids.length-1]))+'の最後）',v.tail||0)}</div>`; }).join('');
 }
 function vidEdgeChanged(market, key, side, val){
   const m=vidEdgeMarket(market), o=m.getEdges(); o[key]=Object.assign({}, o[key]||{}, { [side]: Math.max(0, parseInt(val,10)||0) }); m.setEdges(o);
@@ -3785,7 +3820,7 @@ async function autoConcatWavs(b64list, gapMs){
   const chans=[]; let sr=24000;
   for(const b of b64list){ const d=await ctx.decodeAudioData(autoB64ToBuf(b).slice(0)); chans.push(d.getChannelData(0).slice()); sr=d.sampleRate; }
   ctx.close();
-  if(b64list.length===1) return { samples:chans[0], sampleRate:sr };
+  if(b64list.length===1) return { samples:chans[0], sampleRate:sr, cut:0 };
   const thr=0.006, guard=Math.round(sr*0.03); // 無音しきい値／語尾を残すガード30ms
   const trimmed=chans.map((c,idx)=>{
     let start=0, end=c.length;
@@ -3798,7 +3833,7 @@ async function autoConcatWavs(b64list, gapMs){
   const pieces=[]; trimmed.forEach((c,i)=>{ if(i>0) pieces.push(silence); pieces.push(c); });
   const total=pieces.reduce((a,p)=>a+p.length,0), all=new Float32Array(total); let off=0;
   for(const p of pieces){ all.set(p,off); off+=p.length; }
-  return { samples:all, sampleRate:sr };
+  return { samples:all, sampleRate:sr, cut:(trimmed[0].length+gap/2)/sr };   // cut：1本目と2本目の切れ目（秒）
 }
 // { samples:Float32, sampleRate } を受け取り、EQ補正（任意）→ 形式変換して {blob, ext} を返す
 async function autoProcessAudio(concat, strength, format){
@@ -3904,6 +3939,7 @@ async function autoRenderTts(){
   try{
     // 分割音声を現在の「間」で連結し直してから補正・変換（保持した生音声から再構築・再生成なし）
     const raw=await autoConcatWavs(AutoState.ttsParts, gapMs);
+    [...document.querySelectorAll('#autoTtsPartBtns button')].forEach((b,i)=>{ b.textContent=`↻ 音声${i?'②':'①'}だけ作り直す`+(raw.cut ? `（${vidMmss(i?raw.cut:0)}〜${vidMmss(i?raw.samples.length/raw.sampleRate:raw.cut)}）` : ''); });   // 切れ目の時間
     const { blob, ext }=await autoProcessAudio(raw, strength, format);
     if(autoTtsUrl) URL.revokeObjectURL(autoTtsUrl);
     autoTtsUrl=URL.createObjectURL(blob);
@@ -5082,7 +5118,7 @@ async function vidMountNow(force){
       if(!res.ok||!d.ok) throw new Error(d.error||('文字起こしに失敗しました（HTTP '+res.status+'）'));
       return { words:d.words||[] };
     },
-    onChange:(st)=>{ const o=vidLoadSaved()||{}; o.settings=st; vidSave(o); try{ renderVThumbPreview(); }catch(e){} },   // 縦サムネのラベルの秒数（動画の長さ）も描き直す
+    onChange:(st)=>{ const o=vidLoadSaved()||{}; o.settings=st; vidSave(o); vidEdgeRowsSoon(); try{ renderVThumbPreview(); }catch(e){} },   // 縦サムネのラベルの秒数（動画の長さ）も描き直す
     // ⚙ 設定の BGM で選んだ曲（部品は、BGM がまだ無ければ最初に自動で取り込み、動画の全体にループで流す）
     importBgm: ssgBgmImport,
     exportEl:document.getElementById('vidExportSlot'),   // MP4 の書き出しボタンは ④SNS に置く（横・縦に分けて、サムネのボタンと同じ見た目）

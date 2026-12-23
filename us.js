@@ -933,7 +933,7 @@ async function usVidMountNow(force){
       return { words: d.words || [] };
     },
     onChange: (st) => {
-      const o = usVidLoad() || {}; o.settings = st; usVidSave(o);
+      const o = usVidLoad() || {}; o.settings = st; usVidSave(o); vidEdgeRowsSoon(US_EDGE);
       // 読み上げを作り直して動画の長さが変わり、縦サムネのラベルの秒数が変わったら、サムネを作り直す（書き出す縦サムネも新しい秒数に）
       clearTimeout(usVThumbPillTimer);
       usVThumbPillTimer = setTimeout(() => { if(usVidHandle && usVThumbPill() !== usVThumbPillUsed) usVidMount(true).catch(() => {}); }, 1500);
