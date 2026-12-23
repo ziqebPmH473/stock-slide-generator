@@ -841,7 +841,7 @@ Appier G|4180|818|+96|+13.30%
 
     <!-- ③で生成した音声をこの工程でも試聴・DLできるようにミラー表示 -->
     <div id="autoTtsPlayer4Wrap" style="display:none;margin:0 0 12px;padding:8px 10px;border:1px solid var(--border);border-radius:8px;">
-      <div class="auto-row" style="margin-bottom:6px;"><strong style="font-size:12px;color:var(--text);">🔊 生成した音声</strong>
+      <div class="auto-row" style="margin-bottom:6px;"><strong style="font-size:12px;color:var(--text);">🔊 生成した音声</strong><span id="autoTtsPartBtns" style="display:none;gap:6px;"><button class="btn-mini" data-btn="音声を生成（自動版）" onclick="autoGenerateTts(this,0)" title="もう片方の音声はそのまま使い、音声①だけを作り直してつなぎ直します">↻ 音声①だけ作り直す</button><button class="btn-mini" data-btn="音声を生成（自動版）" onclick="autoGenerateTts(this,1)" title="もう片方の音声はそのまま使い、音声②だけを作り直してつなぎ直します">↻ 音声②だけ作り直す</button></span>
         <span id="autoTtsStatus4" style="font-size:11px;color:var(--muted);"></span></div>
       <div id="autoTtsPlayer4"></div>
       <a id="autoTtsDlBtn4" class="btn-sm" style="display:none;text-decoration:none;margin-top:6px;" download="narration.mp3">⬇ ダウンロード</a>
@@ -930,13 +930,13 @@ Appier G|4180|818|+96|+13.30%
       <span id="autoScriptStatus" style="font-size:11px;color:var(--muted)"></span>
     </div>
     <div style="display:flex;justify-content:space-between;align-items:center;font-size:11px;color:var(--muted);margin:2px 0;">
-      <span>音声①（このボックスで1本生成）</span>
+      <span>音声①（このボックスで1本生成） <button class="btn-mini" data-btn="音声を生成（自動版）" onclick="autoGenerateTts(this,0)" title="もう片方の音声はそのまま使い、音声①だけを作り直してつなぎ直します">↻ 音声①だけ作り直す</button></span>
       <span id="autoScriptStats" style="color:var(--accent);font-weight:600;">0文字 ／ 目安 0秒</span>
     </div>
     <textarea id="autoScriptOut" style="min-height:150px !important;" oninput="updateScriptStats()"></textarea>
     <div style="text-align:center;font-size:11px;color:var(--muted);border-top:1px dashed var(--border);margin:6px 0 4px;padding-top:5px;">✂ 区切り（上下それぞれ1本ずつ音声化。空欄のボックスは対象外。改行位置で調整）</div>
     <div style="display:flex;justify-content:space-between;align-items:center;font-size:11px;color:var(--muted);margin:2px 0;">
-      <span>音声②（空欄なら生成しません）</span>
+      <span>音声②（空欄なら生成しません） <button class="btn-mini" data-btn="音声を生成（自動版）" onclick="autoGenerateTts(this,1)" title="もう片方の音声はそのまま使い、音声②だけを作り直してつなぎ直します">↻ 音声②だけ作り直す</button></span>
       <span id="autoScriptStats2" style="color:var(--accent);font-weight:600;">0文字 ／ 目安 0秒</span>
     </div>
     <textarea id="autoScriptOut2" style="min-height:150px !important;" oninput="updateScriptStats()"></textarea>
@@ -1634,7 +1634,7 @@ function apDoReset(){
     apSetValue(id, (id==='thumbInput'||id==='autoThumbInput') ? thumbDefault() : '');
   }
   try { ssgImgPut('tts', null); } catch(e){}
-  if (typeof AutoState === 'object'){ AutoState.ttsParts=null; AutoState.ttsText=''; }
+  if (typeof AutoState === 'object'){ AutoState.ttsParts=null; AutoState.ttsText=''; AutoState.ttsTexts=null; }
   if (typeof clearImg === 'function'){
     try { clearImg('cover'); } catch(e){}
     try { clearImg('news'); } catch(e){}
@@ -1774,7 +1774,7 @@ async function ssgImgRestore(){
     if(t && Array.isArray(t.parts) && t.parts.length){
       if(!ssgIsWorkDay(t.date)) ssgImgPut('tts', null);
       else if(typeof AutoState==='object' && !(AutoState.ttsParts&&AutoState.ttsParts.length)){
-        AutoState.ttsParts=t.parts; AutoState.ttsSeconds=t.seconds||0; AutoState.ttsVoice=t.voice||''; AutoState.ttsRaw=null; AutoState.ttsText=t.text||'';
+        AutoState.ttsParts=t.parts; AutoState.ttsSeconds=t.seconds||0; AutoState.ttsVoice=t.voice||''; AutoState.ttsRaw=null; AutoState.ttsText=t.text||''; AutoState.ttsTexts=t.texts||null;
         if(typeof autoRenderTts==='function') await autoRenderTts();
       }
     }
@@ -1784,7 +1784,7 @@ async function ssgImgRestore(){
 // ③の読み上げを IndexedDB（ssg-images の tts）に保存する（画像と同じく、その日のうちだけ戻す）
 function ssgTtsPersist(){
   if(typeof AutoState!=='object' || !AutoState.ttsParts || !AutoState.ttsParts.length) return;
-  return ssgImgPut('tts', { parts:AutoState.ttsParts, seconds:AutoState.ttsSeconds||0, voice:AutoState.ttsVoice||'', text:AutoState.ttsText||'', date:ssgWorkDay() });
+  return ssgImgPut('tts', { parts:AutoState.ttsParts, seconds:AutoState.ttsSeconds||0, voice:AutoState.ttsVoice||'', text:AutoState.ttsText||'', texts:AutoState.ttsTexts||null, date:ssgWorkDay() });
 }
 function setImg(file, type){
   if(!file || !file.type.startsWith('image/')) return;
@@ -3732,11 +3732,52 @@ async function vidRenderEdgeRows(m=VID_EDGE_JP){
     <input type="range" min="0" max="3000" step="10" value="${v}" style="width:100%;cursor:pointer;margin:0 0 2px;" oninput="document.getElementById('vidEdgeV_${m.id}_${pk}_${side}').textContent=this.value+'ms'" onchange="vidEdgeChanged('${m.id}','${pk}','${side}',this.value)">`;
   box.innerHTML=`<div style="font-size:11px;color:var(--muted);margin:6px 0 2px;">✂ 読み上げの頭・尻の雑音を消す（1本ずつ。消した部分は無音になり、長さ・余韻はそのまま。作ってある音声に入れるので作り直しません。0 で元に戻ります）</div>`+
     pieces.map((p,i)=>{ const v=set[p.key]||{}, pk=p.key.replace(/[^a-z0-9~]/gi,''), nm=p.ids.length>1 ? `${name(p.ids[0])}〜${name(p.ids[p.ids.length-1])}` : name(p.ids[0]);
-      return `<div style="border:1px solid var(--border);border-radius:6px;padding:4px 8px;margin:4px 0;"><div style="font-size:12px;font-weight:700;">${i+1}本目（${autoEsc(nm)}）</div>${sl(pk,'head','頭（'+autoEsc(name(p.ids[0]))+'の最初）',v.head||0)}${sl(pk,'tail','尻（'+autoEsc(name(p.ids[p.ids.length-1]))+'の最後）',v.tail||0)}</div>`; }).join('');
+      return `<div style="border:1px solid var(--border);border-radius:6px;padding:4px 8px;margin:4px 0;"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:12px;font-weight:700;"><span>${i+1}本目（${autoEsc(nm)}）</span>${pieces.length>1 ? `<button class="btn-mini" style="color:var(--accent);border-color:var(--accent);" data-btn="${m.id==='us'?'米国版 ':''}動画：音声生成" ${vidPieceBusy?'disabled':''} onclick="vidPieceRegen('${m.id}','${p.ids.join(',')}')" title="この1本に入っている場面の音声だけを作り直す（読み上げ1回。ほかの音声はそのまま）">↻ この1本だけ作り直す</button>` : ''}</div>${sl(pk,'head','頭（'+autoEsc(name(p.ids[0]))+'の最初）',v.head||0)}${sl(pk,'tail','尻（'+autoEsc(name(p.ids[p.ids.length-1]))+'の最後）',v.tail||0)}</div>`; }).join('');
 }
 function vidEdgeChanged(market, key, side, val){
   const m=vidEdgeMarket(market), o=m.getEdges(); o[key]=Object.assign({}, o[key]||{}, { [side]: Math.max(0, parseInt(val,10)||0) }); m.setEdges(o);
   m.remount();   // 保存してある音声に入れ直して読み直させる
+}
+// 読み上げ1本だけを作り直す（2026-12-23 すみぽん「おかしいところを含む1本だけ再生成したい」）
+// ・部品の「🔊 音声生成」は、保存先に音声が無い場面だけを作る。その1本の場面だけ「無い」と見せる保存先を渡して押し、1回の読み上げで作らせる
+// ・前の音声は消さない（新しい音声が入ったときに置き換わる）ので、失敗したら前の音声のまま
+let vidPieceBusy=false;
+async function vidPieceRegen(market, idsCsv){
+  if(vidPieceBusy) return;
+  const m=vidEdgeMarket(market), ids=idsCsv.split(','), ns=m.ns(), us=market==='us';
+  const status=t=>us ? usVidStatus(t, t.startsWith('❌')?'error':'') : vidStatus(t);
+  const handle=()=>us ? usVidHandle : vidHandle;
+  const genBtn=()=>[...document.querySelectorAll(`#${us?'usVidControls':'vidControls'} button`)].find(b=>/^🔊 音声生成/.test(b.textContent||''));
+  const wait=async(f,ms)=>{ const end=Date.now()+ms; for(;;){ if(f()) return true; if(Date.now()>end) return false; await new Promise(r=>setTimeout(r,100)); } };
+  const b0=genBtn(); if(!handle() || !b0){ status('❌ 先に動画のデータを作ってください'); return; }
+  if(b0.disabled){ status('❌ いま読み上げを作っています。終わってから押してください'); return; }
+  vidPieceBusy=true; vidRenderEdgeRows(m);
+  const base=vidAudioStore(ns, m), hide=new Set(ids.map(id=>'nar:'+id)), n=ids.length;
+  const store={ get:k=>hide.has(k) ? Promise.resolve(null) : base.get(k), put:(k,v)=>base.put(k,v).then(()=>{ hide.delete(k); }), del:k=>base.del(k) };
+  let err='';
+  try{
+    // サムネなどの描き直しが途中で保存先を戻さないように、同じ順番待ちの中で最後まで行う
+    await vidQueue(async()=>{
+      handle().update({ audioStore:store, voiceCalls:1, importNarration:null });
+      if(!await wait(()=>{ const b=genBtn(); return b && !b.disabled && /（\d+場面）/.test(b.textContent||''); }, 8000)) throw new Error('作り直す場面が見つかりませんでした（場面が「出さない」になっていないか確かめてください）');
+      let began=false; const btn=genBtn(), mo=new MutationObserver(()=>{ began=true; });   // すぐ失敗して戻ったときも見逃さない
+      mo.observe(btn, { attributes:true, attributeFilter:['disabled'] });
+      btn.click();
+      const ok=await wait(()=>began, 3000); mo.disconnect();
+      if(!ok) throw new Error('作り直しを始められませんでした');
+      await wait(()=>{ const b=genBtn(); return !b || !b.disabled; }, 15*60000);
+      if(hide.size===n) throw new Error('作り直せませんでした。前の音声のままです（理由は「音声を再生成」の横）');
+      // 新しい音声に前の ✂ を当てると声が消えることがあるので、この1本の ✂ は 0 に戻す
+      const o=m.getEdges(), key=ids[0]+'~'+ids[n-1]; if(o[key]){ delete o[key]; m.setEdges(o); }
+      if(hide.size) throw new Error('一部の場面だけ作り直せました（残りは前の音声のまま）');
+    });
+  }catch(e){ err=e.message; }
+  finally{
+    vidPieceBusy=false;
+    try{ await (us ? usVidMount(true) : vidMount(true)); }catch(e){ err=err||e.message; }   // いつもの保存先に戻す
+    vidRenderEdgeRows(m);
+  }
+  status(err ? '❌ '+err : '✅ 選んだ1本の音声だけを作り直しました');
 }
 async function autoConcatWavs(b64list, gapMs){
   if(!b64list || b64list.length===0) return { samples:new Float32Array(0), sampleRate:24000 };
@@ -3779,11 +3820,26 @@ async function autoProcessAudio(concat, strength, format){
   return format==='mp3' ? { blob:await autoBufToMp3(samples, sr), ext:'mp3' } : { blob:await autoBufToWav(samples, sr), ext:'wav' };
 }
 
+// WAV(base64) の長さ（秒）。頭の44バイトから1秒あたりのバイト数を読む
+function autoWavSec(b64){ const v=new DataView(autoB64ToBuf(b64.slice(0,60))), pad=(b64.match(/=+$/)||[''])[0].length; return Math.max(0, b64.length/4*3-pad-44)/(v.getUint32(28,true)||48000); }
 // ⑦ 台本テキスト → TTS（生成のみ。生の音声をAutoStateに保持）
-async function autoGenerateTts(btn){
+// only：0＝音声①だけ／1＝音声②だけを作り直す（もう片方は前の音声のまま）。省くと全部作る
+async function autoGenerateTts(btn, only){
   const st=document.getElementById('autoTtsStatus');
   const text=autoScriptFull().trim();
   if(!text){ st.textContent='台本が空です（先に「台本をAI実行」または手入力）'; return; }
+  const parts = autoScriptParts();
+  let redo=null, texts=parts.slice();   // redo：作り直す番号（null＝全部）、texts：それぞれの音声の元の文
+  if(only!=null){
+    const has=id=>!!autoStripScriptTags(((document.getElementById(id)||{}).value||'')).trim();
+    const say=t=>{ for(const id of ['autoTtsStatus','autoTtsStatus4']){ const e=document.getElementById(id); if(e) e.textContent=t; } };
+    if(!has(only===1?'autoScriptOut2':'autoScriptOut')){ say(`音声${only===1?'②':'①'}の台本が空です`); return; }
+    const old=AutoState.ttsParts||[];
+    if(old.length!==parts.length){ say('先に「🔊 音声を生成」で全部の音声を作ってください（分け方が変わったときも）'); return; }
+    redo=only===1 && has('autoScriptOut') ? 1 : 0;
+    const was=AutoState.ttsTexts || (AutoState.ttsText===text ? parts : []);   // 残すほうの音声の元の文（台本をあとで直していても、音声の元の文で覚える）
+    texts=parts.map((t,i)=>i===redo ? t : was[i]);
+  }
   autoSyncScriptFinal();   // ⑤出力の台本枠へ、音声①②をまとめた全文を反映
   const voice=document.getElementById('autoTtsVoice').value;
   const model=document.getElementById('autoTtsModel').value;
@@ -3799,10 +3855,10 @@ async function autoGenerateTts(btn){
   try{
     // 各テキストボックス＝1音声。空欄（空白のみ含む）のボックスは自動で対象外。
     // 1本にしたい場合は1つのボックスにだけ入力すればよい（＝従来の一括に相当）。
-    const parts = autoScriptParts();
     const b64s=[]; let sec=0;
     for(let i=0;i<parts.length;i++){
-      const prog = parts.length>1 ? `音声生成中… ${i+1}/${parts.length}` : '音声生成中…';
+      if(redo!=null && i!==redo){ b64s.push(AutoState.ttsParts[i]); sec+=autoWavSec(AutoState.ttsParts[i]); continue; }
+      const prog = redo!=null ? `音声${only===1?'②':'①'}だけ作り直し中…` : parts.length>1 ? `音声生成中… ${i+1}/${parts.length}` : '音声生成中…';
       st.textContent = prog; if(st4) st4.textContent = prog;
       autoStatus(parts.length>1 ? `音声を生成中…（${i+1}/${parts.length}分割）` : '音声を生成中…（一括）');
       const res=await fetch('/api/tts',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ text:parts[i], voice, model })});
@@ -3811,11 +3867,12 @@ async function autoGenerateTts(btn){
       b64s.push(data.audioBase64); sec+=(data.seconds||0);
     }
     st.textContent='連結・加工中…'; if(st4) st4.textContent='連結・加工中…';
-    AutoState.ttsParts=b64s; AutoState.ttsSeconds=Math.round(sec); AutoState.ttsVoice=voice; AutoState.ttsRaw=null; AutoState.ttsText=text; // 生の分割音声を保持（間の調整で再連結）
+    AutoState.ttsParts=b64s; AutoState.ttsSeconds=Math.round(sec); AutoState.ttsVoice=voice; AutoState.ttsRaw=null; AutoState.ttsTexts=texts; AutoState.ttsText=texts.every(Boolean)?texts.join('\n'):''; // 生の分割音声を保持（間の調整で再連結）
     ssgTtsPersist();   // 読み込み直し・「出力」でも読み上げが残るように保存（ssg-images の tts）
     await autoRenderTts();
     autoStatusDone('✅ 音声生成完了');
-  }catch(e){ st.textContent='❌ '+e.message; if(st4) st4.textContent='❌ '+e.message; autoStatusDone('❌ 音声生成失敗'); }
+  }catch(e){ if(redo!=null) await autoRenderTts();   // 前の音声を出し直す
+    st.textContent='❌ '+e.message; if(st4) st4.textContent='❌ '+e.message; autoStatusDone('❌ 音声生成失敗'); }
   finally{ btn.disabled=false; btn.textContent=old; }
 }
 // 音声ファイル名：tsemarket_基準日（yyyymmdd）
@@ -3841,6 +3898,7 @@ async function autoRenderTts(){
   const format=document.getElementById('autoTtsFormat').value;
   // 「間」スライダーは分割（2本以上）のときだけ意味がある
   { const gapRow=document.getElementById('autoTtsGapRow'); if(gapRow) gapRow.style.display = AutoState.ttsParts.length>1 ? '' : 'none'; }
+  { const pb=document.getElementById('autoTtsPartBtns'); if(pb) pb.style.display = AutoState.ttsParts.length>1 ? 'inline-flex' : 'none'; }
   if(st) st.textContent='補正・変換中…'; if(st4) st4.textContent='補正・変換中…';
   if(wrap4) wrap4.style.display='';
   try{
@@ -5010,6 +5068,7 @@ async function vidMountNow(force){
     tts:(t)=>{ vidCallRecord(t); return KV.tse.fetchTts('/api/tts', voice(), model())(t); },   // どの場面が同じ1本か覚える（✂ を1本ずつ入れるため）
     audioStore:vidAudioStore(`tse/${data.date}`),   // ✂ 頭・尻の雑音：保存してある音声に、読むときに入れる（毎回新しく渡して読み直させる）
     // ③で作った読み上げ（台本が同じなら、TTS を呼ばずにこれを場面ごとに切り分ける）
+    voiceCalls:undefined,   // 1本だけの作り直し（vidPieceRegen）で 1 にしたものを戻す
     importNarration: async ()=>{
       if(!AutoState.ttsParts || !AutoState.ttsParts.length || !AutoState.ttsText) return null;
       const gapMs=parseInt((document.getElementById('autoTtsGap')||{}).value||'0',10)||0;
