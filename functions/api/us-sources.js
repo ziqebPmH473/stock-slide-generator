@@ -66,21 +66,57 @@ async function yahooDaily(symbol, range = "6mo") {
   const r = d && d.chart && d.chart.result && d.chart.result[0];
   if (!r || !r.timestamp) throw new Error(`Yahoo に ${symbol} の日足がありません`);
   const meta = r.meta, q = r.indicators.quote[0];
-  const bars = [];
+  const bars = [], empty = [];
   r.timestamp.forEach((t, i) => {
-    const c = num(q.close[i]);
-    if (c !== null) bars.push({ date: tzDate(t, meta.exchangeTimezoneName), t, close: c });
+    const c = num(q.close[i]), date = tzDate(t, meta.exchangeTimezoneName);
+    if (c !== null) bars.push({ date, t, close: c });
+    // 終値が空の足：その足が始まったあとに取引があったものだけ「取引のあった日」とみなす（まだ始まっていない日・休みの日の空の足は数えない）
+    else if (num(meta.regularMarketTime) !== null && meta.regularMarketTime >= t) empty.push(date);
   });
   // 同じ日付が2本あるとき（取引中の最新値が別に付く）は後のほうを使う
   const byDate = new Map();
   for (const b of bars) byDate.set(b.date, b);
-  return { meta, bars: [...byDate.values()] };
+  // holes：取引はあったのに、Yahoo の日足に終値が無い日（2026-12-24。12/22 の終値が空で、対象日が 12/21 のまま・前日比が2日分になった件）
+  const holes = [...new Set(empty)].filter((d) => !byDate.has(d));
+  return { meta, bars: [...byDate.values()], holes };
+}
+// 取引のあった日（終値が空の日も含む）
+const tradeDates = (d) => [...new Set([...d.bars.map((b) => b.date), ...d.holes])].sort();
+
+// 日足に終値が無い日を補う（2026-12-24）。days は補いたい日、dates は取引日の一覧（S&P500 の日足から）。
+// ① 直近の日とその前の日は Yahoo が出している直近の値と前日比から（正式な終値）→ ② ほかは、その日の5分足の最後の値（正式な終値と少し違うことがある）。
+// 補えなければそのまま（pickDay が null を返し、違う日と比べた前日比は出さない）。返りは5分足で補った日
+async function fillCloses(d, symbol, days, dates) {
+  const has = new Set(d.bars.map((b) => b.date));
+  let miss = days.filter((x) => x && !has.has(x));
+  if (!miss.length) return [];
+  const { meta } = d, tz = meta.exchangeTimezoneName, add = [];
+  const price = num(meta.regularMarketPrice), pct = num(meta.regularMarketChangePercent);
+  const last = num(meta.regularMarketTime) === null ? "" : tzDate(meta.regularMarketTime, tz);
+  const before = dates[dates.indexOf(last) - 1];
+  if (price !== null && miss.includes(last)) add.push({ date: last, close: price });
+  if (price !== null && before && miss.includes(before)) {
+    // 前日比（値幅）は時間外を含む値のことがあるので、通常取引の値と同じときだけ使う。違えば率から
+    const ch = num(meta.fulldayPrice) === price ? num(meta.fulldayChange) : null;
+    if (ch !== null) add.push({ date: before, close: price - ch });
+    else if (pct !== null) add.push({ date: before, close: price / (1 + pct / 100) });
+  }
+  miss = miss.filter((x) => !add.some((b) => b.date === x));
+  const by5m = [];
+  if (miss.length) {
+    const sorted = [...miss].sort(), from = Date.parse(sorted[0] + "T00:00:00Z") / 1000, to = Date.parse(sorted[sorted.length - 1] + "T00:00:00Z") / 1000 + 36 * 3600;
+    const m5 = await yahooIntraday(symbol, from, Math.min(to, Date.now() / 1000)).catch(() => []);
+    const lastOf = new Map(m5.map((b) => [tzDate(b.t, tz), b.close]));
+    for (const x of miss) if (lastOf.has(x)) { add.push({ date: x, close: lastOf.get(x) }); by5m.push(x); }
+  }
+  d.bars = [...d.bars, ...add].sort((a, b) => (a.date < b.date ? -1 : 1));
+  return by5m;
 }
 
 // 対象日（米国の営業日）を決める。S&P500 の日足のうち、取引が終わった最後の日
 function decideTargetDate(spx, wanted) {
-  const { meta, bars } = spx;
-  const dates = bars.map((b) => b.date);
+  const { meta } = spx;
+  const dates = tradeDates(spx);   // 終値が空の日も取引日として数える
   if (wanted) {
     const i = dates.lastIndexOf(dates.filter((d) => d <= wanted).pop());
     if (i < 0) throw new Error(`${wanted} 以前の取引日がありません`);
@@ -146,12 +182,10 @@ function valueAt(bars, sec) {
   return ends.filter((b) => b.end < sec && sec - b.end <= NEAR_SEC).sort((a, b) => b.end - a.end)[0] || null;
 }
 
-// 日足から対象日の値と前日比
-function pickDay(bars, target) {
-  let i = -1;
-  for (let k = 0; k < bars.length; k++) if (bars[k].date <= target) i = k;
-  if (i < 1) return null;
-  const cur = bars[i], prev = bars[i - 1];
+// 日足から対象日の値と前日比。対象日か前の取引日の終値が無ければ null（違う日と比べない）
+function pickDay(bars, target, prevDate) {
+  const cur = bars.find((b) => b.date === target), prev = bars.find((b) => b.date === prevDate);
+  if (!cur || !prev) return null;
   return { date: cur.date, value: cur.close, prevClose: prev.close, prevDate: prev.date, change: cur.close - prev.close, pct: ((cur.close - prev.close) / prev.close) * 100 };
 }
 
@@ -196,17 +230,30 @@ async function partMarkets(wanted, months, latestKeys = [], env = null) {
   since.setUTCMonth(since.getUTCMonth() - months);
   const sinceStr = since.toISOString().slice(0, 10);
 
+  // 日足に終値が無い日を補う：対象日・前の取引日と、チャートに出す直近30日（5分足で補うもの以外は外への取得なし）
+  const dates = tradeDates(base), recent = new Date(Date.now() - 30 * 86400e3).toISOString().slice(0, 10);
+  const by5m = await Promise.all(MARKETS.map((m, i) => (daily[i].error || INTRA_KEYS.includes(m.key) ? []
+    : fillCloses(daily[i], m.symbol, dates.filter((x) => x === td.target || x === td.prev || (m.chart && x >= recent && x < td.target)), dates))));
+
   const markets = MARKETS.map((m, i) => {
     const d = daily[i];
     const row = { key: m.key, name: m.name, symbol: m.symbol, scene: m.scene, unit: m.unit || "" };
     if (d && !d.error) {
-      const p = pickDay(d.bars, td.target);
-      if (p) {
+      if (INTRA_KEYS.includes(m.key)) return row;   // 値は下で5分足から入れる
+      const p = pickDay(d.bars, td.target, td.prev);
+      if (!p) {
+        const lack = [td.target, td.prev].filter((x) => !d.bars.some((b) => b.date === x));
+        row.error = `${lack.join("・") || "前の取引日"} の終値が Yahoo にありません（この日は出しません）`;
+        errors.push(`${m.name}：${row.error}`);
+        return row;
+      }
+      {
         Object.assign(row, { source: "Yahoo", date: p.date, value: round(p.value, 4), change: round(p.change, 4), pct: round(p.pct, 2) });
         if (m.key === "us10y") row.changeBp = round(p.change * 100, 1);   // 金利は bp でも出す
-        if (p.date !== td.target) row.note = `${td.target} の値が無いので ${p.date} の値`;
-        // 米国の指数・米10年債の日足の終値は、米国の取引終了の値（ドル円・金・ビットコイン・原油は下で5分足に置き換える）
-        else if (!INTRA_KEYS.includes(m.key)) row.asOf = "close";
+        const sub = by5m[i].filter((x) => x === td.target || x === td.prev);
+        if (sub.length) row.note = `${sub.join("・")} の終値が日足に無いので、5分足の最後の値`;
+        // 米国の指数・米10年債の日足の終値は、米国の取引終了の値（ドル円・金・ビットコイン・原油は下で5分足から入れる）
+        row.asOf = "close";
         if (m.chart) row.history = d.bars.filter((b) => b.date >= sinceStr && b.date <= td.target).map((b) => ({ date: b.date, close: round(b.close, 2) }));
         return row;
       }
@@ -263,7 +310,8 @@ async function partMarkets(wanted, months, latestKeys = [], env = null) {
     futures = { source: "大阪（夜間）", time: osaka.time, value: v, change: ch, pct: num(osaka.diffPercent), prevClose: ch === null ? null : round(v - ch, 2), prevLabel: "前日の日中取引の終値" };
   } else if (cme && !cme.error && cme.bars.length) {
     const last = cme.bars[cme.bars.length - 1];
-    const prev = cme.bars.length >= 2 ? cme.bars[cme.bars.length - 2].close : null;
+    const pb = cme.bars.length >= 2 ? cme.bars[cme.bars.length - 2] : null;
+    const prev = pb && !cme.holes.some((x) => x > pb.date && x < last.date) ? pb.close : null;   // 間に終値の無い日があれば前日比を出さない
     futures = { source: "CME", time: jstLabel(cme.meta.regularMarketTime || last.t), value: last.close, note: "大阪の値が取れず CME（シカゴ）の値",
       ...(prev ? { change: round(last.close - prev, 2), pct: round((last.close / prev - 1) * 100, 2), prevClose: round(prev, 2), prevLabel: "CME の前日の終値" } : {}) };
   } else {
@@ -451,12 +499,25 @@ async function yahooEarnTimes(prev, target, errors) {
 }
 
 // 公式の終値（日足）を20銘柄ずつまとめて取る（Yahoo の spark）。{ CSCO: [{date, close}], ... }
-async function yahooSparkDaily(symbols) {
+// need（対象日・前の取引日）の終値が日足に無い銘柄は、5分足の最後の値で補う（2026-12-24）
+async function yahooSparkDaily(symbols, need) {
+  const out = await yahooSpark(symbols, "1mo", "1d");
+  const lack = (s) => need.filter((x) => x && !(out[s] || []).some((b) => b.date === x));
+  const list = symbols.filter((s) => lack(s).length);
+  if (!list.length) return out;
+  const m5 = await yahooSpark(list, "5d", "5m").catch(() => ({}));
+  for (const s of list) {
+    const lastOf = new Map((m5[s] || []).map((b) => [b.date, b.close]));
+    out[s] = [...(out[s] || []), ...lack(s).filter((x) => lastOf.has(x)).map((x) => ({ date: x, close: lastOf.get(x) }))].sort((a, b) => (a.date < b.date ? -1 : 1));
+  }
+  return out;
+}
+async function yahooSpark(symbols, range, interval) {
   const out = {};
   const chunks = [];
   for (let i = 0; i < symbols.length; i += 20) chunks.push(symbols.slice(i, i + 20));
   await Promise.all(chunks.map(async (c) => {
-    const d = await getJson(`${YH}/v8/finance/spark?symbols=${c.map(encodeURIComponent).join(",")}&range=1mo&interval=1d`);
+    const d = await getJson(`${YH}/v8/finance/spark?symbols=${c.map(encodeURIComponent).join(",")}&range=${range}&interval=${interval}`);
     for (const s of c) {
       const r = d && d[s];
       if (!r || !r.timestamp) continue;
@@ -564,14 +625,14 @@ async function partEarnings({ target, prev, env, must, minCap, max, th }) {
   if (list.length > PRICE_LIMIT) errors.push(`時価総額の条件に合う決算が ${list.length} 件あり、値動きは大きい順に ${PRICE_LIMIT} 件だけ取りました`);
   const ahTargets = priced.filter((r) => r.session === "afterhours").slice(0, AH_LIMIT).map((r) => r.symbol);
   const [daily, ahList] = await Promise.all([
-    yahooSparkDaily(priced.map((r) => r.symbol)).catch((e) => { errors.push(`Yahoo の日足：${errMsg(e)}`); return {}; }),
+    yahooSparkDaily(priced.map((r) => r.symbol), [target, prev]).catch((e) => { errors.push(`Yahoo の日足：${errMsg(e)}`); return {}; }),
     Promise.all(ahTargets.map((s) => yahooAfterHours(s, target).catch(() => null))),
   ]);
   const ah = Object.fromEntries(ahTargets.map((s, i) => [s, ahList[i]]));
   const prices = priced.map((r) => {
-    const p = daily[r.symbol] ? pickDay(daily[r.symbol], target) : null;
+    const p = daily[r.symbol] ? pickDay(daily[r.symbol], target, prev) : null;
     const o = {};
-    if (!p || p.date !== target) o.error = "対象日の終値が取れませんでした";
+    if (!p) o.error = "対象日か前の取引日の終値が取れませんでした";
     else {
       o.dayPct = round(p.pct, 2);
       const a = ah[r.symbol];
