@@ -3906,7 +3906,7 @@ async function autoGenerateTts(btn, only){
       const prog = redo!=null ? `音声${only===1?'②':'①'}だけ作り直し中…` : parts.length>1 ? `音声生成中… ${i+1}/${parts.length}` : '音声生成中…';
       st.textContent = prog; if(st4) st4.textContent = prog;
       autoStatus(parts.length>1 ? `音声を生成中…（${i+1}/${parts.length}分割）` : '音声を生成中…（一括）');
-      const res=await fetch('/api/tts',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ text:parts[i], voice, model })});
+      const res=await fetch('/api/tts',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ text:ssgTtsText(parts[i]), voice, model })});
       const data=await res.json();
       if(!data.ok) throw new Error(data.error||'不明なエラー');
       b64s.push(data.audioBase64); sec+=(data.seconds||0);
@@ -5111,7 +5111,7 @@ async function vidMountNow(force){
   const props={
     data, settings:await ntApplyTse(saved.settings||null,'jp'), namespace:data.date,
     controlsEl:document.getElementById('vidControls'),
-    tts:(t)=>{ vidCallRecord(t); return KV.tse.fetchTts('/api/tts', voice(), model())(t); },   // どの場面が同じ1本か覚える（✂ を1本ずつ入れるため）
+    tts:(t)=>{ vidCallRecord(t); return KV.tse.fetchTts('/api/tts', voice(), model())(ssgTtsText(t)); },   // 送る文だけ、読み間違える数を漢数字に（assets/ssg-core.js）。   // どの場面が同じ1本か覚える（✂ を1本ずつ入れるため）
     audioStore:vidAudioStore(`tse/${data.date}`),   // ✂ 頭・尻の雑音：保存してある音声に、読むときに入れる（毎回新しく渡して読み直させる）
     // ③で作った読み上げ（台本が同じなら、TTS を呼ばずにこれを場面ごとに切り分ける）
     voiceCalls:undefined,   // 1本だけの作り直し（vidPieceRegen）で 1 にしたものを戻す

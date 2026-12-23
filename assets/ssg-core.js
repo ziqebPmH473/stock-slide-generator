@@ -494,6 +494,26 @@ function ssgManualCkPrompt(base, report){
 function ssgManualRestReport(thumb, x, slide){ const M=AUTO_MANUAL_REST_MARKS; return `${M[0]}\n${thumb}\n===\n${x}\n${M[1]}\n${slide}`; }
 // 台本の返答 → 欄（音声①・音声②）。中央付近の改行で2つに分ける（画面の 📥 貼付（①台本）と同じ）
 function ssgScriptFromAnswer(text){ return autoSplitAtMiddleNewline(autoNoNumComma(autoStripBlankLines(text))); }
+// 読み上げ（/api/tts）に送る文だけの直し（2026-12-23 すみぽん「60196円・6万196円が 61196 と読まれる」）
+// 千の位が 0 の「万」の数（60196、6万196、6万0050。万より下が 1〜999）を漢数字にする（六万百九十六）。ほかの数字はそのまま。
+// 送る直前にだけ通す。台本・動画の設定・投稿文・文字起こしとの照らし合わせには、変える前の文を使う（この結果をどこにも保存しない）
+function ssgKanjiNum(v){
+  const D='〇一二三四五六七八九', U=['','万','億','兆'];
+  const four=(n,top)=>[[1000,'千'],[100,'百'],[10,'十'],[1,'']].map(([k,u])=>{ const d=Math.floor(n/k)%10; return !d ? '' : (d===1 && u && !(u==='千' && top) ? '' : D[d])+u; }).join('');   // 万より上は「一千万」
+  let out=''; for(let i=0;v>0;i++,v=Math.floor(v/10000)){ const g=v%10000; if(g) out=four(g,i>0)+U[i]+out; }
+  return out||D[0];
+}
+function ssgTtsText(text){
+  const h=x=>x.replace(/[０-９]/g, c=>String.fromCharCode(c.charCodeAt(0)-0xFEE0)).replace(/[,，]/g,'');
+  const N='[0-9０-９]', dec=f=>f ? '点'+[...h(f.slice(1))].map(c=>'〇一二三四五六七八九'[c]).join('') : '';
+  // 前後が英数字・小数点などのもの（コードなど）と、後ろに 万・億・兆 が続くものは触らない。小数（60196.25）は小数の分も一緒に漢数字にする
+  const re=new RegExp(`(?<![A-Za-z0-9０-９.．,，_\\-])(?:(${N}{1,4})億)?(?:(${N}{1,4})万(${N}{1,4})|(${N}{1,3}(?:[,，]${N}{3})+|${N}{5,12}))([.．]${N}+)?(?![0-9０-９A-Za-z万億兆_\\-]|[.．,，]${N})`,'g');
+  return String(text||'').replace(re, (all,oku,man,low,plain,frac)=>{
+    if(oku && plain) return all;
+    const v=plain ? +h(plain) : +h(oku||'0')*1e8 + +h(man)*1e4 + +h(low), r=v%10000;
+    return v>=10000 && r>0 && r<1000 ? ssgKanjiNum(v)+dec(frac) : all;
+  });
+}
 // 前半＋後半（区切りの行は残す）
 function ssgScriptJoin(a, b){ a=String(a||'').trim(); b=String(b||'').trim(); return b ? (a+'\n'+b) : a; }
 
@@ -728,7 +748,7 @@ const api = { AP_HOLIDAYS, AP_COMMON, AP_COPY_TEXTS, AP_CODEBLOCK_NOTE, AP_CODEB
   VID_SCREEN_PROMPT, VID_HIST_MONTHS, ssgHeadlineFallback, ssgScreenModelChain,
   ssgContribToText, ssgBuildResources, ssgScriptPrompt, ssgSlidePrompt, ssgSnsPrompt, ssgManualRestPrompt, ssgManualBase, ssgManualCkPrompt,
   ssgManualRestReport, ssgScriptFromAnswer, ssgScriptJoin, ssgShortHoldings, ssgAppendFixedHashtags, ssgCleanHashtags, ssgHalfWidth, ssgSnsFromAnswer, ssgNewsImagePrompt,
-  ssgModelChain, ssgVidDataFromSlide, ssgVidNarration, ssgStripHd, ssgVidBuild, ssgParseScreenText, ssgParseReadings, ssgMergeReadings, ssgApplyReadings, ssgReadingsApplyAll };
+  ssgKanjiNum, ssgTtsText, ssgModelChain, ssgVidDataFromSlide, ssgVidNarration, ssgStripHd, ssgVidBuild, ssgParseScreenText, ssgParseReadings, ssgMergeReadings, ssgApplyReadings, ssgReadingsApplyAll };
 if (typeof module === 'object' && module && module.exports) module.exports = api;
 else Object.assign(root, api);
 })(typeof globalThis !== 'undefined' ? globalThis : this);

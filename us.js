@@ -924,7 +924,7 @@ async function usVidMountNow(force){
   const props = {
     data, settings: await ntApplyTse(saved.settings || null, 'us'), namespace: 'us-' + data.date,   // 最後の note の案内（index.html の ntApplyTse）
     controlsEl: document.getElementById('usVidControls'),
-    tts: (t) => { US_EDGE.record(t); return KV.tse.fetchTts('/api/tts', voice(), model())(t); },   // どの場面が同じ1本か覚える（✂ を1本ずつ入れるため）
+    tts: (t) => { US_EDGE.record(t); return KV.tse.fetchTts('/api/tts', voice(), model())(ssgTtsText(t)); },   // 送る文だけ、読み間違える数を漢数字に（assets/ssg-core.js）。   // どの場面が同じ1本か覚える（✂ を1本ずつ入れるため）
     audioStore: vidAudioStore('tse/us-' + data.date, US_EDGE),   // ✂ 頭・尻の雑音：保存してある音声に、読むときに入れる（毎回新しく渡して読み直させる）
     transcribe: async (blob) => {
       const res = await fetch('/api/transcribe?lang=ja', { method: 'POST', headers: { 'Content-Type': blob.type || 'audio/wav' }, body: blob });
