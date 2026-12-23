@@ -5,7 +5,8 @@ dot（ChatGPT）がツールのボタンを押すための道具（2026-12-03）
   python3 tools/bot/ssg.py day                                   … 今日の dot の保存の様子（版・次に押すボタン・回数）
   python3 tools/bot/ssg.py press "① データ取得"
   python3 tools/bot/ssg.py press "📋 ChatGPT分析プロンプト"      … プロンプトの全文を表示し、prompt.txt にも保存（--quiet を付けると全文は表示しない）
-  python3 tools/bot/ssg.py prompt                                  … 直前に出したプロンプト（prompt.txt）の全文を表示。ボタンは押さない（--quiet のあとファイルを渡せなかったとき）
+  python3 tools/bot/ssg.py prompt [--quiet]                        … 書き戻し待ちのプロンプトの全文をツールからもう一度取る。ボタンは押さない（途中で止まった・ファイルを渡せなかったとき。新しいチャットでもよい）
+  python3 tools/bot/ssg.py us-prompt [--quiet]                     … 同じ（米国版）
   python3 tools/bot/ssg.py press "📋 貼付（ファクトチェックのレポート）" --text-file result.txt
   python3 tools/bot/ssg.py press "📝 記録（FCCKの結果）" --text-file fcck.txt [--no-issues]
   python3 tools/bot/ssg.py press "📋 作成" --group script          … ①台本（--group rest で ②サムネ/X・③スライド文章）
@@ -123,12 +124,35 @@ def today_and_day(us=False):
     return me["today"], day
 
 
+def output(r, quiet_opt):
+    """結果を出す（quiet_opt なら、プロンプトは prompt.txt だけに）"""
+    prompt = r.pop("prompt", None)
+    saved = False
+    if prompt:
+        saved = write_text(PROMPT_FILE, prompt)
+    elif os.path.exists(PROMPT_FILE):   # 書き戻しが済んだので、前のプロンプトは残さない
+        try:
+            os.remove(PROMPT_FILE)
+        except OSError:
+            pass
+    quiet = quiet_opt and saved   # ファイルに書けなかったときは、全文を画面に出す
+    if quiet:
+        raw = prompt.encode("utf-8")
+        r["promptFile"] = {"name": PROMPT_FILE, "chars": len(prompt), "bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest()[:16]}
+    status = json.dumps(r, ensure_ascii=False, indent=2)
+    write_text(STATUS_FILE, status + "\n")
+    print(status)
+    if prompt and not quiet:
+        show_prompt(prompt)
+
+
 def main():
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("day")
     sub.add_parser("script")
-    sub.add_parser("prompt")
+    for name in ("prompt", "us-prompt"):
+        sub.add_parser(name).add_argument("--quiet", action="store_true")
     sub.add_parser("scenes")
     sub.add_parser("times")
     sub.add_parser("us-day")
@@ -146,19 +170,24 @@ def main():
     p.add_argument("--fx", choices=["close", "latest"])
     p.add_argument("--btc", choices=["close", "latest"])
     a = ap.parse_args()
-    if a.cmd == "prompt":
-        try:
-            with open(PROMPT_FILE, encoding="utf-8", newline="") as f:
-                show_prompt(f.read())
-        except OSError:
-            fail("prompt.txt がありません（書き戻し待ちのプロンプトは、この作業環境にはありません）")
-        return
     if a.cmd == "press":
         global pressing
         pressing = True
 
     us = a.cmd.startswith("us-") or (a.cmd == "press" and a.button.startswith("米国版 "))
     today, day = today_and_day(us)
+    if a.cmd in ("prompt", "us-prompt"):
+        st, r = call("GET", f"prompt?date={today}" + ("&market=us" if us else ""))
+        if st == 200 and r.get("ok") and r.get("prompt"):
+            output(r, a.quiet)
+            return
+        # 待ちが無い（ニュース画像のプロンプトなど）・ツールに記録が無いときは、この作業環境に残っているもの
+        try:
+            with open(PROMPT_FILE, encoding="utf-8", newline="") as f:
+                show_prompt(f.read())
+        except OSError:
+            fail("書き戻し待ちのプロンプトはありません（day の flow を見て、次のボタンから続けてください）" if st == 200 and r.get("ok") else f"プロンプトを取り直せません（HTTP {st} {r.get('error', '')}）")
+        return
     if a.cmd == "us-day":
         print(json.dumps({k: day.get(k) for k in ("date", "exists", "rev", "updatedAt", "fetchedAt", "chars", "flow")}, ensure_ascii=False, indent=2))
         return
@@ -229,24 +258,7 @@ def main():
     st, r = call("POST", f"press?date={today}", body)
     if not (st == 200 and r.get("ok")):
         fail(f"「{a.button}」HTTP {st}：{r.get('error', '')}")
-    prompt = r.pop("prompt", None)
-    saved = False
-    if prompt:
-        saved = write_text(PROMPT_FILE, prompt)
-    elif os.path.exists(PROMPT_FILE):   # 書き戻しが済んだので、前のプロンプトは残さない
-        try:
-            os.remove(PROMPT_FILE)
-        except OSError:
-            pass
-    quiet = a.quiet and saved   # ファイルに書けなかったときは、全文を画面に出す
-    if quiet:
-        raw = prompt.encode("utf-8")
-        r["promptFile"] = {"name": PROMPT_FILE, "chars": len(prompt), "bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest()[:16]}
-    status = json.dumps(r, ensure_ascii=False, indent=2)
-    write_text(STATUS_FILE, status + "\n")
-    print(status)
-    if prompt and not quiet:
-        show_prompt(prompt)
+    output(r, a.quiet)
 
 
 if __name__ == "__main__":

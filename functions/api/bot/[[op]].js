@@ -16,6 +16,9 @@
  *                                        「米国版 ① データ取得」は fx・btc（"close"＝米国の取引終了時点（省略時）／"latest"＝取った時点の最新）でドル円・ビットコインの値を選べる。
  *   GET  /api/bot/us-day[?date=D]      … 米国版の dot の保存の D の様子（date が無ければ直近の米国の取引日。版 rev・進み具合・場面ごとの台本）
  *
+ *   GET  /api/bot/prompt?date=D[&market=us] … 書き戻し待ちのプロンプトの全文をもう一度返す（2026-12-23）。押したときの記録（bot/req）を読むだけで、版・回数・待ち状態は変えない。
+ *                                        途中で止まって、作業環境やチャットを新しくしたときに続きから始めるため（書き戻し待ちの間は押し直せない）
+ *
  * ・認証は functions/_shared/bot.js（Access のサービストークン）。人のログインでは使えない。
  * ・書けるのは dot の保存先（u/chatgpt-dot/）の、日本時間の今日の日、決まった欄だけ。ほかのアカウント・前の日には書かない。
  * ・保存は画面の保存と同じ処理（state.js の putManifest）を通すので、版・前の版（5世代）・中身が減る保存の止め方も同じ。
@@ -47,6 +50,23 @@ async function readDay(bucket, date) {
   const man = await mo.json();
   const lo = await bucket.get(`p/${date}/${man.ls}`);
   return { man, ls: lo ? JSON.parse(await lo.text()) : {} };
+}
+
+// 押したときの記録（bot/req/<日付>/<印>.json。応答がプロンプトごと入っている）から、書き戻し待ちのプロンプトを探す。
+// 待っている間はほかのボタンを押せないので、新しいほうの数件の中にある（東証と米国版が同じ日付に入るので、next＝待っているもの・組で見分ける）
+async function awaitingPrompt(env, date, awaiting, group) {
+  const objs = []; let cursor;
+  do {
+    const r = await env.STATE.list({ prefix: `bot/req/${date}/`, cursor });
+    objs.push(...r.objects); cursor = r.truncated ? r.cursor : undefined;
+  } while (cursor);
+  objs.sort((a, b) => new Date(b.uploaded) - new Date(a.uploaded));
+  for (const o of objs.slice(0, 20)) {
+    const f = await env.STATE.get(o.key); if (!f) continue;
+    const b = (await f.json()).body;
+    if (b && b.prompt && b.next === awaiting && (!group || !b.group || b.group === group)) return b;
+  }
+  return null;
 }
 
 export async function onRequest(context) {
@@ -118,6 +138,21 @@ export async function onRequest(context) {
       let ast = {}; try { ast = JSON.parse(ls[PREFIX + "autostate"] || "{}") || {}; } catch (e) {}
       const times = (ast.sources || []).map((x) => ({ label: x.label, ok: !!x.ok, date: x.asOf ? x.asOf.date : null, time: x.asOf ? x.asOf.time : null }));
       return done({ ok: true, date, exists: true, times, fetchedAt: ast.fetchedAt || null, scenes: scenesOf(video), rev: man.rev, updatedAt: man.updatedAt, baseDate: man.baseDate, step: man.step, amount: man.amount, fields, flow: flowSummary(ls) });
+    }
+
+    if (op === "prompt" && request.method === "GET") {
+      let flow, rev;
+      if (url.searchParams.get("market") === "us") {
+        const r = await readUsDay(bucket, date);
+        flow = r.doc ? usFlowSummary(r.doc) : {}; rev = r.rev;
+      } else {
+        const { man, ls } = await readDay(bucket, date);
+        flow = man ? flowSummary(ls) : {}; rev = man ? man.rev : 0;
+      }
+      if (!flow.awaiting) return done({ ok: true, date, rev, awaiting: null });
+      const b = await awaitingPrompt(env, date, flow.awaiting, flow.awaitingGroup);
+      if (!b) return done({ ok: false, error: `書き戻し待ち（${flow.awaiting}）のプロンプトの記録が見つかりません` }, 404);
+      return done(Object.assign({}, b, { rev, awaiting: flow.awaiting, awaitingGroup: flow.awaitingGroup || undefined }));
     }
 
     if (op === "field" && request.method === "GET") {
