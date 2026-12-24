@@ -4348,6 +4348,7 @@ async function ssgStateImport(file){
 // ・この端末の状態は localStorage の ssg_sync に持つ（{day, rev, parts, baseDate, on, force}）。保存・取込の対象には入れない。
 const SSG_SYNC_KEY = SSG_PREFIX+'sync';
 const SSG_SYNC_SKIP = ['sync','lastDate','restoreBaseDate','restoreStep','meigara_dict','meigara_meta','claudeErr'].map(k=>SSG_PREFIX+k);   // 銘柄一覧はサーバー共通の別保存（日ごとの作業には入れない）
+let ssgSyncQuiet=false, ssgSyncHold=false;   // Quiet：別の日を開く前の保存（少ない中身での上書きは聞かずにやめる）。Hold：読み込んでいる間は保存を始めない（2026-12-24）
 let ssgSyncReady=false, ssgSyncBusy=false, ssgSyncOff='', ssgSyncTimer=null, ssgSyncPending=false;
 function ssgSyncGet(){ try{ return JSON.parse(localStorage.getItem(SSG_SYNC_KEY)||'null')||{}; }catch(e){ return {}; } }
 function ssgSyncSet(o){ try{ localStorage.setItem(SSG_SYNC_KEY, JSON.stringify(o||{})); }catch(e){} }
@@ -4471,9 +4472,13 @@ async function ssgSyncPush(force, allowShrink){
   if(r.status===409 && r.shrink){
     // サーバーの作業より中身が大きく減る（空から始めた・読み込み中に操作したなど）。上書きせず、サーバーの作業を残す（2026-11-14）
     // 確認を閉じた・キャンセルしたときは上書きしない（AI が操作するブラウザは確認を自動で閉じることがあるため、安全な側にする）
+    // 聞くのは1回だけ（2026-12-24 すみぽん「キャンセル押しても何回もでてくる」）：キャンセルしたサーバーの版を覚えておき、開き直しても同じ版では聞かない。
+    // データ取得をし直したとき・サーバーの版が変わったときは、また聞く。別の日を開く前の保存（ssgSyncQuiet）では聞かずに、上書きしないで進む
     ssgSyncStatus(`☁ サーバーの ${s.day} の作業のほうが中身が多いので、上書きしていません`, 'error');
-    if(ssgSyncAsk(`サーバーの ${s.day} の作業（${r.curAmount}項目）より、この端末の内容（${r.newAmount}項目）がかなり少ないので、上書きしていません。\nOK：この端末の内容でサーバーを上書きする（サーバーの作業は消えます）\nキャンセル：上書きしない（サーバーの作業はそのまま。読み込むときは ⚙設定の一覧の「開く」）`)) return ssgSyncPush(true, true);
-    ssgSyncOff='サーバーの作業のほうが中身が多いので、保存を止めています'; ssgSyncStatus(`☁ ${ssgSyncOff}（サーバーの ${s.day} はそのまま。読み込むときは ⚙設定の一覧の「開く」。この端末の内容で上書きするときはページを読み込み直してから保存）`, 'error'); return;
+    const shrinkNo=`${s.day}|${r.rev}`;
+    if(!ssgSyncQuiet && s.shrinkNo!==shrinkNo && ssgSyncAsk(`サーバーの ${s.day} の作業（${r.curAmount}項目）より、この端末の内容（${r.newAmount}項目）がかなり少ないので、上書きしていません。\nOK：この端末の内容でサーバーを上書きする（サーバーの作業は消えます）\nキャンセル：上書きしない（サーバーの作業はそのまま。読み込むときは ⚙設定の一覧の「開く」）`)) return ssgSyncPush(true, true);
+    if(!ssgSyncQuiet) ssgSyncSet(Object.assign(ssgSyncGet(), { shrinkNo }));
+    ssgSyncOff='サーバーの作業のほうが中身が多いので、保存を止めています'; ssgSyncStatus(`☁ ${ssgSyncOff}（サーバーの ${s.day} はそのまま。読み込むときは ⚙設定の一覧の「開く」。この端末の内容で上書きするときは、ページを読み込み直してからデータ取得をすると、また確かめます）`, 'error'); return;
   }
   if(r.status===409){
     // 別の端末が先に保存していた
@@ -4486,7 +4491,7 @@ async function ssgSyncPush(force, allowShrink){
   if(r.rev===1 || man.force) ssgSyncRefreshList();   // 一覧に新しい日が増えたとき
 }
 async function ssgSyncTick(force){
-  if(!ssgSyncReady || ssgSyncOff) return;
+  if(!ssgSyncReady || ssgSyncOff || ssgSyncHold) return;
   if(ssgSyncDeferred && !ssgTseTabOpen()) return;   // 聞くことが残っている：東証版のタブを開くまで送り直さない
   if(ssgSyncBusy){ ssgSyncPending=true; return; }
   ssgSyncBusy=true;
@@ -4499,7 +4504,7 @@ function ssgSyncKick(){ clearTimeout(ssgSyncTimer); ssgSyncTimer=setTimeout(()=>
 function ssgSyncMarkFetch(){
   const s=ssgSyncGet();
   const day=(s.on && s.day)||ssgBizDay();
-  ssgSyncSet(Object.assign(s, day!==s.day ? { day, rev:0, parts:[] } : {}, { on:true, mark:'fetch' }));
+  ssgSyncSet(Object.assign(s, day!==s.day ? { day, rev:0, parts:[] } : {}, { on:true, mark:'fetch', shrinkNo:'' }));
   clearTimeout(ssgSyncTimer); ssgSyncTimer=setTimeout(()=>ssgSyncTick(), 500);
 }
 // プロンプトをコピーしたら、その日の保存を始める（2回目以降は送るきっかけになるだけ）
@@ -4694,6 +4699,13 @@ function ssgSyncRenderDays(days){
   el.innerHTML=days.length?'<div style="font-weight:bold;">自分</div>'+ssgSyncRows(days, row)
     :'<span style="color:var(--muted);">まだありません</span>';
 }
+// 別の日・前の版を開く（2026-12-24）：進んでいる保存が終わるのを待ち、いまの内容を元の日に保存してから fn（読み込み）をする。
+// 読み込んでいる間は保存を始めない（入れ替えの途中の内容を、元の日に保存しようとしないように）
+async function ssgSyncThenOpen(fn){
+  while(ssgSyncBusy) await ssgSleep(200);
+  ssgSyncQuiet=true; try{ await ssgSyncTick(); }finally{ ssgSyncQuiet=false; }
+  ssgSyncHold=true; try{ await fn(); }finally{ if(!ssgApplying) ssgSyncHold=false; }
+}
 // 前の版（2026-11-16）：サーバーは上書きの前の版を1日ごとに5世代（30分ごとに1世代）＋基準日・日が変わったときなどの版を別に3世代残す
 const SSG_GEN_REASON={ fetch:'データ取得の直後', beforeFetch:'データ取得の前', time:'30分ごと', first:'最初の版', baseDate:'基準日が変わる前', day:'日が変わる前', force:'別の端末で上書きされる前', shrink:'中身が減る前', restore:'前の版に戻す前' };
 async function ssgSyncShowGens(day, from){
@@ -4711,22 +4723,23 @@ async function ssgSyncShowGens(day, from){
 async function ssgSyncRestoreGen(day, rev, label){
   if(!confirm(`サーバーの ${day} の作業を、${label} の版に戻します。\n（いまの ${day} の作業も「前の版」として残るので、あとから戻せます）\n戻したあと、${day} の作業をこの端末に読み込みます。よろしいですか？`)) return;
   try{
-    await ssgSyncTick();   // この端末の未送信の変更を先に送る（今の版として前の版に残る）
+    await ssgSyncThenOpen(async()=>{   // この端末の未送信の変更を先に送る（今の版として前の版に残る）
     const r=await ssgSyncApi(`date=${day}&restore=${rev}`, { method:'PUT' }); if(!r.ok) throw new Error(r.error||`HTTP ${r.status}`);
     ssgSyncStatus(`☁ ${day} を ${label} の版に戻しました`, 'ok');
     await ssgSyncLoad(day);
+    });
   }catch(e){ ssgSyncStatus('☁ 戻せませんでした：'+e.message, 'error'); }
 }
 async function ssgSyncOpenDay(day, from){
   const src=from?(from==='_shared'?'前の共有の保存':`${from} の保存`):'自分のサーバー保存';
   if(!confirm(`いまの内容を、${src}の ${day} の作業に置き換えます。よろしいですか？\n（いまの作業は、保存していれば自分のサーバー保存に残っています。開いたあとの変更は、自分の ${day} の保存に入ります）`)) return;
-  try{ await ssgSyncTick(); await ssgSyncLoad(day, null, from); }catch(e){ ssgSyncStatus('☁ 開けませんでした：'+e.message, 'error'); }
+  try{ await ssgSyncThenOpen(()=>ssgSyncLoad(day, null, from)); }catch(e){ ssgLoadingHide(); ssgSyncStatus('☁ 開けませんでした：'+e.message, 'error'); }
 }
 // ほかのアカウント・共有の前の版を読み込む（相手の保存は変えない。読み込んだ内容は自分の保存先に入る）
 async function ssgSyncLoadGen(day, rev, from, label){
   if(!confirm(`いまの内容を、${from==='_shared'?'前の共有の保存':from+' の保存'}の ${day}（${label} の版）に置き換えます。よろしいですか？\n（開いたあとの変更は、自分の ${day} の保存に入ります）`)) return;
   try{
-    await ssgSyncTick();
+    await ssgSyncThenOpen(async()=>{
     const fq=`&from=${encodeURIComponent(from)}`;
     ssgLoadCancelled=false; ssgLoadingShow(`☁ ${day} の作業を読み込んでいます…`, true);
     const r=await ssgSyncApi(`date=${day}&rev=${rev}${fq}`); if(!r.ok) throw new Error(r.error||`HTTP ${r.status}`);
@@ -4737,6 +4750,7 @@ async function ssgSyncLoadGen(day, rev, from, label){
     if(ssgLoadCancelled){ ssgLoadingHide(); return; }
     ssgSyncNoticeHide();
     await ssgApplyState({ ls, idb, baseDate:m.baseDate, step:m.step, fromOther:!!from }, { day, rev:0, parts:[], on:true, force:true });
+    });
   }catch(e){ ssgLoadingHide(); ssgSyncStatus('☁ 読み込めませんでした：'+e.message, 'error'); }
 }
 // 基準日を変えて、実際に取得する日が変わったとき（2026-11-16 すみぽん「基準日を変えたら新規で始まるように。休場や時間外は加味し、
