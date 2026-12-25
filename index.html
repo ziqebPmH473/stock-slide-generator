@@ -740,6 +740,7 @@ Appier G|4180|818|+96|+13.30%
     <h2>⚙ 設定</h2>
     <!-- dot（ChatGPT）の作業状況（管理者にだけ出す。2026-12-15 すみぽん「設定タブからわかるように」。中身は /api/admin?bot=1） -->
     <div class="admin-only ssg-dotbox" data-m="jp" style="display:none;"></div>
+    <div class="admin-only ssg-dotbox ssg-minebox" data-mine="jp" style="display:none;"></div>
     <!-- 設定タブ：見出し・文字は 12px にそろえ、説明は1行だけ（2026-12-03 すみぽん「説明が多い・文字の大きさがばらばら」） -->
     <div class="set-sec" style="border-top:none;padding-top:0;margin-top:0;">
       <div class="auto-row"><strong class="set-h">テキストモデル</strong>
@@ -1268,6 +1269,7 @@ Appier G|4180|818|+96|+13.30%
   <div class="card us-step" data-step="s">
     <h2>⚙ 設定（米国版）</h2>
     <div class="admin-only ssg-dotbox" data-m="us" style="display:none;"></div>
+    <div class="admin-only ssg-dotbox ssg-minebox" data-mine="us" style="display:none;"></div>
     <div class="auto-row"><strong>必ず載せる銘柄</strong><input id="usSet_must" type="text" onchange="usSaveSettings()" style="flex:1;min-width:220px;" placeholder="AAPL MSFT …（スペース区切り）"></div>
     <p>決算一覧に、値動きが小さい日でも必ず載せるティッカー（初期値は Mag7）。その日に決算を出していなければ載りません。変えたら①の「データ取得」を押し直してください。</p>
     <div class="auto-row"><strong>決算一覧に載せる銘柄</strong>
@@ -4637,6 +4639,7 @@ async function ssgSyncPush(force, allowShrink){
   if(!r.ok) throw new Error(r.error||`HTTP ${r.status}`);
   ssgSyncSet(Object.assign(ssgSyncGet(), { day:s.day, rev:r.rev, parts:ssgSyncNames(c), baseDate:c.baseDate, force:false, mark:'' }));
   ssgSyncStatus(`☁ ${s.day} を保存しました（${ssgSyncHm(r.updatedAt)}）`, 'ok');
+  ssgMineSaved('jp', s.day, r.rev, r.updatedAt);
   if(r.rev===1 || man.force) ssgSyncRefreshList();   // 一覧に新しい日が増えたとき
 }
 async function ssgSyncTick(force){
@@ -4782,7 +4785,7 @@ async function ssgSyncCheckRemote(boot){
       return;
     }
     if(s.force){ ssgSyncSet(Object.assign(s, { rev:d.rev, on:true })); ssgSyncKick(); return; }   // 取込の直後など：この端末の内容でサーバーを上書きする
-    if((s.rev||0)===d.rev || await ssgSyncSameAsServer(day)){ ssgSyncStatus(`☁ ${day} の保存と同じ内容です（${ssgSyncHm(d.updatedAt)}）`, 'ok'); return; }
+    if((s.rev||0)===d.rev || await ssgSyncSameAsServer(day)){ ssgMinePaint('jp'); ssgSyncStatus(`☁ ${day} の保存と同じ内容です（${ssgSyncHm(d.updatedAt)}）`, 'ok'); return; }
     // 読み込みは手動（2026-11-16 すみぽん「手動で読み込むように」）。サーバーのほうが新しくても置き換えず、知らせるだけ
     ssgSyncStatus(`☁ 自分のサーバー保存に ${day} の別の版があります（${ssgSyncHm(d.updatedAt)}）。読み込むときは ⚙設定の一覧の「開く」`);
     ssgSyncNotice(`☁ 自分のサーバー保存に ${day} の作業があります（${ssgSyncHm(d.updatedAt)} 保存）。この端末の内容とは違います。`, day);
@@ -5464,7 +5467,8 @@ async function ssgAclRefresh(){
 // /api/admin?bot=1 を読み、その版のいちばん新しい日の「最後の操作・書き戻し待ち・組ごとの回数・直近の経緯」を出す。くわしくは管理画面
 var ssgDotTimer = null;  // var：読み込みの途中で ⚙設定を開き直す（autoStep('s')）ときに、ここより前から呼ばれても落ちないように
 async function ssgDotRefresh(){
-  const boxes = document.querySelectorAll('.ssg-dotbox'); if(!boxes.length) return;
+  ssgMineRefresh();
+  const boxes = document.querySelectorAll('.ssg-dotbox[data-m]'); if(!boxes.length) return;
   const esc = t => String(t==null?'':t).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
   const tm = iso => { if(!iso) return ''; const t = new Date(new Date(iso).getTime() + 9*3600e3).toISOString(); return t.slice(5,10).replace('-','/') + ' ' + t.slice(11,16); };
   let d; try{ d = await (await fetch('/api/admin?bot=1', { cache:'no-store' })).json(); }catch(e){ d = { ok:false, error:'つながりませんでした' }; }
@@ -5492,6 +5496,45 @@ async function ssgDotRefresh(){
     if(log.length) h += `<details><summary style="cursor:pointer">直近の経緯（全${(x.log||[]).length}件のうち新しい${log.length}件）</summary>` + log.map(s => `<div>${tm(s.at)}　${esc(s.button)}${s.group ? '（'+esc(G[s.group]||s.group)+'）' : ''}${s.noIssues===true?'・指摘なし':s.noIssues===false?'・<span class="dw">指摘あり</span>':''}</div>`).join('') + '</details>';
     box.innerHTML = h;
   }
+}
+// ==================== ⚙設定の「自分の最新の保存」（dot の作業状況のすぐ下。2026-12-25 すみぽん）====================
+// dot の内容を読み込んだあと別の端末で続けるときに、dot と自分のどちらを読み込むかを上だけ見て決められるように。
+// 自分のサーバー保存のいちばん新しい日を出す（下の「サーバー保存」の一覧はそのまま）。東証版は /api/state、米国版は /api/us-state
+var ssgMineDays = {};   // { jp:{days,error}, us:{…} }：最後に読んだ一覧
+async function ssgMineRefresh(){
+  await Promise.all(['jp','us'].map(async m => {
+    const box = document.querySelector(`.ssg-minebox[data-mine="${m}"]`);
+    if(!box || !box.offsetParent) return;   // 開いているほうだけ読む
+    if(SSG_NOSYNC){ ssgMineDays[m] = { error:'止めています（URL の ?nosync）' }; ssgMinePaint(m); return; }
+    try{
+      const d = await (await fetch(m==='jp' ? '/api/state' : '/api/us-state', { cache:'no-store' })).json();
+      ssgMineDays[m] = d.ok ? { days:d.days||[] } : { error:d.error||'読めませんでした' };
+    }catch(e){ ssgMineDays[m] = { error:'つながりませんでした' }; }
+    ssgMinePaint(m);
+  }));
+}
+// この端末が保存した直後：読み直さずに、その日の版だけ差し替える
+function ssgMineSaved(m, date, rev, updatedAt){
+  const x = ssgMineDays[m]; if(!x || !x.days) return;
+  x.days = [{ date, rev, updatedAt }].concat(x.days.filter(d => d.date !== date)).sort((a,b) => a.date < b.date ? 1 : -1);
+  ssgMinePaint(m);
+}
+function ssgMinePaint(m){
+  const box = document.querySelector(`.ssg-minebox[data-mine="${m}"]`), v = ssgMineDays[m]; if(!box || !v) return;
+  const tm = iso => { const t = new Date(new Date(iso).getTime() + 9*3600e3).toISOString(); return t.slice(5,10).replace('-','/') + ' ' + t.slice(11,16); };
+  const md = d => autoEsc(d.slice(5).replace('-','/'));
+  const head = '<div class="auto-row"><strong class="set-h">☁ 自分の最新の保存</strong><button class="btn-mini" onclick="ssgMineRefresh()" title="読み直す">↻</button></div>';
+  if(v.error){ box.innerHTML = head + `<div style="color:var(--muted)">読めませんでした：${autoEsc(v.error)}</div>`; return; }
+  const x = v.days.filter(d => m !== 'jp' || ssgBizDayOf(d.date) === d.date)[0];
+  if(!x){ box.innerHTML = head + '<div style="color:var(--muted)">（自分の保存はまだありません）</div>'; return; }
+  const s = m === 'jp' ? ssgSyncGet() : usSyncGet();
+  const cur = m === 'jp' ? (s.day||'') : usSyncDate(), rev = m === 'jp' || s.date === cur ? (s.rev||0) : 0;
+  const same = cur === x.date && rev === x.rev;
+  const open = m === 'jp' ? `ssgSyncOpenDay('${autoEsc(x.date)}')` : `usSyncOpenBtn('${autoEsc(x.date)}')`;
+  box.innerHTML = head + `<div class="auto-row" style="gap:8px;">${md(x.date)}　保存 ${tm(x.updatedAt)}${same ? '' : `<button class="btn-mini" onclick="${open}">読み込む</button>`}</div>`
+    + (same ? '<div style="color:#4ade80">この端末で開いている作業と同じ版です</div>'
+      : cur === x.date ? '<div class="dw">この端末の内容とは違う版です</div>'
+      : `<div class="dw">この端末では${cur ? ` ${md(cur)} の作業を開いています` : 'まだ開いていません'}</div>`);
 }
 // ⚙設定を開いているあいだは1分ごとに読み直す（管理者のときだけ）
 function ssgDotKick(){ clearInterval(ssgDotTimer); ssgDotRefresh(); ssgDotTimer = setInterval(() => { const b = [...document.querySelectorAll('.ssg-dotbox')].some(el => el.offsetParent); if(b && !document.hidden) ssgDotRefresh(); }, 60000); }

@@ -1091,6 +1091,7 @@ async function usSyncPush(force, allowShrink){
     if(res.status === 403 || res.status === 503){ usSyncOff = d.error || `HTTP ${res.status}`; usSyncStatus('☁ サーバー保存は使えません（' + usSyncOff + '）'); return false; }
     if(!res.ok || !d.ok) throw new Error(d.error || `HTTP ${res.status}`);
     usSyncSet({ date, rev: d.rev, audio, sig: docSig });
+    ssgMineSaved('us', date, d.rev, d.updatedAt);
     usSyncFetchMark = false;
     usSyncStatus(`☁ ${usSyncHm(d.updatedAt)} にサーバーへ保存しました（${date}）`, 'ok');
     return true;
@@ -1133,7 +1134,7 @@ async function usSyncCheckRemote(){
   if(!r.ok) return false;
   const same = (r.days || []).find(d => d.date === cur); if(!same) return false;
   const sync = usSyncGet();
-  if(same.rev === (sync.date === cur ? (sync.rev || 0) : 0) || await usSyncSameAsServer(cur)){ usSyncNoticeHide(); return false; }
+  if(same.rev === (sync.date === cur ? (sync.rev || 0) : 0) || await usSyncSameAsServer(cur)){ usSyncNoticeHide(); ssgMinePaint('us'); return false; }
   usSyncStatus(`☁ 自分のサーバー保存に ${cur} の別の版があります（${usSyncHm(same.updatedAt)}）。読み込むときは ⚙設定の一覧の「開く」`, 'error');
   usSyncNotice(`☁ 米国版：自分のサーバー保存に ${usDateJa(cur)} の作業があります（${usSyncHm(same.updatedAt)} 保存）。この端末の内容とは違います。`, cur);
   return true;
@@ -1192,6 +1193,7 @@ async function usSyncOpen(date, quiet, from){
   if(typeof usVidHandle !== 'undefined' && usVidHandle){ try{ usVidHandle.unmount(); }catch(e){} usVidHandle = null; }
   if(US.step === 'v' || US.step === 'n') usVidOpen();
   if(!quiet) usSyncStatus(`☁ サーバーの ${date} の作業を開きました`, 'ok');
+  ssgMineRefresh();
   } finally { if(typeof ssgLoadingHide === 'function') ssgLoadingHide(); }
 }
 // 一覧（⚙設定）
