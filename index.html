@@ -59,8 +59,25 @@
       if (n && n.shadowRoot && el && el !== n && !el.contains(n) && !n.contains(el)) return true;
       return ign ? ign(n) : false;
     };
-    return orig(el, opts);
+    return keepScroll(orig(el, opts));
   };
+  /* 画像にするとき、Chrome が元のページを上へ飛ばすことがある（サムネの候補を押すたびに、離れたところへ飛ばされる。2026-12-25）。
+     操作していないのに一気に大きく動いたときだけ、元の位置に戻す（指やホイールで動かしたあと1.5秒と、押した直後は、そのままにする） */
+  var moved = -1e9, pressed = -1e9;
+  ['wheel', 'touchmove', 'keydown'].forEach(function (t) { window.addEventListener(t, function () { moved = performance.now(); }, { capture: true, passive: true }); });
+  window.addEventListener('pointerdown', function () { pressed = performance.now(); }, true);
+  function keepScroll(p) {
+    var y = window.scrollY;
+    var fix = function () {
+      var now = performance.now();
+      if (Math.abs(window.scrollY - y) > 80 && now - moved > 1500 && now - pressed > 150) window.scrollTo(0, y);
+      else y = window.scrollY;
+    };
+    var done = function () { fix(); window.removeEventListener('scroll', fix); };
+    window.addEventListener('scroll', fix);
+    p.then(done, done);
+    return p;
+  }
 })();
 </script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
@@ -348,32 +365,47 @@ body.mode-full .auto-only { display:none !important; }
 .vpiece-row { box-shadow:inset 4px 0 0 var(--vp); padding-left:12px !important; }
 .vpiece-row[data-vphead]::before { content:attr(data-vphead); display:block; margin:0 0 6px -12px; padding:5px 12px; background:var(--vpbg); color:var(--vp); border-left:4px solid var(--vp); font-size:13px; font-weight:700; }
 #vidControls #blkTtsVoice { margin-top:0 !important; width:440px; max-width:100%; }
+#usVidControls #usVoiceBox { color:#64748b; font-size:12px; } #usVidControls #usVoiceBox strong { color:#1f2937; } #usVidControls #usVoiceBox .mut { display:none; }
+#usVidControls #usVoiceBox select { background:#fff !important; color:#1f2937 !important; border-color:#cbd5e1 !important; max-width:100%; }
 #vidControls #blkTtsVoice label, #vidControls #vidMonthsBox { color:#64748b !important; }
 #vidControls #blkTtsVoice select, #vidControls #vidMonthsBox select { background:#fff !important; color:#1f2937 !important; border-color:#cbd5e1 !important; padding:4px 6px !important; font-size:12px !important; }
 /* サムネ案（ボタンあり）とサムネ文言（ボタンなし）の見出しの高さをそろえて、下の入力欄の段を合わせる */
 #blkThumbText .auto-row { height:34px; align-items:center; margin-bottom:0; }
 /* サムネの候補：案ごとに1行、文言を横に並べ、それぞれに「入れる段」のボタンを付ける */
-#thumbPick { grid-column:1 / -1; }
-.tp-row { display:grid; grid-template-columns:3.4em repeat(3, minmax(0,1fr)); align-items:stretch; gap:4px; margin-top:4px; }
+/* 並べ方は画面の幅ではなく、この欄の幅で決める（2026-12-25 すみぽん「スマホでも使う」）。狭いとき＝1列、広いとき＝3列 */
+#thumbPick { grid-column:1 / -1; container-type:inline-size; }
+.tp-row { display:grid; grid-template-columns:4.2em minmax(0,1fr); align-items:stretch; gap:3px 4px; margin-top:6px; }
+.tp-row > b { grid-column:1; grid-row:1; }
+.tp-row > .tp-opt { grid-column:2; }
+.tp-row > .tp-hint { display:none; }
 .tp-row > b { align-self:center; font-size:11px; color:var(--text); line-height:1.15; }
 .tp-row > b small { display:block; color:var(--muted); font-weight:400; font-size:9px; }
+.tp-opt > span:first-child { min-width:0; overflow-wrap:anywhere; }
 .tp-opt { display:flex; align-items:center; justify-content:space-between; gap:2px 6px; background:var(--bg); border:1px solid var(--border); color:var(--text); border-radius:5px; padding:2px 3px 2px 7px; font-size:12px; line-height:1.25; min-width:0; }
 .tp-opt.on { border-color:#5ce1e6; font-weight:700; }
 .tp-to { display:flex; gap:2px; flex:none; }
-.tp-to button { width:24px; height:24px; padding:0; background:transparent; border:1px solid var(--border); color:var(--muted); border-radius:4px; font-size:11px; cursor:pointer; }
+.tp-to button { width:36px; height:30px; padding:0; background:transparent; border:1px solid var(--border); color:var(--muted); border-radius:4px; font-size:11px; cursor:pointer; }
 .tp-to button.on { background:#5ce1e6; border-color:#5ce1e6; color:#0f172a; font-weight:700; }
-/* 全自動版の③動画：サムネは1つのまとまりに詰める（2026-12-25 すみぽん「スペース取りすぎ」）。左＝候補と文言、右＝横・縦のプレビュー、下＝縦の文言。
+@container (min-width:600px){
+  .tp-row { grid-template-columns:3.4em repeat(3, minmax(0,1fr)); gap:4px; margin-top:4px; }
+  .tp-row > .tp-opt { grid-column:auto; }
+  .tp-row > .tp-hint { display:block; grid-column:3 / -1; align-self:center; font-size:11px; color:var(--muted); }
+  .tp-to button { width:24px; height:24px; }
+}
+/* 全自動版の③動画：サムネは1つのまとまりに詰める（2026-12-25 すみぽん「スペース取りすぎ」）。広いとき：左＝候補と文言、右＝横・縦のプレビュー、下＝縦の文言。狭いとき：プレビューを上に。
    AI の案の全文と日経平均の値動きは「案の全文」を押したときだけ出す（候補に同じ文言が出ているため） */
-#vidThumbArea { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:6px 14px; align-items:start; margin-top:8px; }
-#vidThumbPrev { display:flex; gap:8px; align-items:flex-start; padding-top:4px; }
+#vidThumbBox { container-type:inline-size; border-top:1px solid var(--border); margin-top:12px; padding-top:8px; }
+#vidThumbArea { display:grid; grid-template-columns:minmax(0,1fr); gap:6px 14px; align-items:start; }
+#vidThumbPrev { display:flex; gap:8px; align-items:flex-start; grid-row:1; }
+@container (max-width:340px){ #vidThumbPrev { zoom:.88; } }
+@container (max-width:295px){ #vidThumbPrev { zoom:.75; } }
+@container (min-width:960px){ #vidThumbArea { grid-template-columns:minmax(0,1fr) auto; } #vidThumbPrev { grid-row:auto; padding-top:4px; } }
 #slotVidVThumb { grid-column:1 / -1; min-width:0; }
 body.mode-full #blkThumbText { display:flex; flex-direction:column; align-items:stretch; gap:0; margin-top:0 !important; }
 body.mode-full #blkThumbText .auto-row { height:auto; min-height:28px; }
 body.mode-full #blkThumbText:not(.raw-open) :is(#autoSnsThumb, #thumbMoves) { display:none; }
-body.mode-full #thumbTextBox { order:2; display:flex; align-items:center; gap:8px; margin-top:6px; }
-body.mode-full #thumbTextBox .auto-row { flex:none; display:block; line-height:1.3; }
-body.mode-full #thumbTextBox .auto-row > span { display:block; }
-body.mode-full #tabAuto #autoThumbInput { min-height:36px !important; height:36px; margin-top:0; padding:7px 10px; }
+body.mode-full #thumbTextBox { order:2; margin-top:4px; }
+body.mode-full #tabAuto #autoThumbInput { min-height:36px !important; height:auto; margin-top:0; padding:7px 10px; field-sizing:content; }
 body.mode-full #vThumbTextBox > .a2 { grid-template-columns:1fr 1fr !important; gap:8px; margin-top:0 !important; }
 body.mode-full #tabAuto #vThumbTextBox textarea { min-height:46px !important; height:46px; margin-top:0; padding:4px 10px; line-height:1.4; }
 body.mode-full #blkVThumb { display:flex; flex-wrap:wrap; align-items:center; gap:4px 12px; }
@@ -382,18 +414,17 @@ body.mode-full #vThumbTextBox { display:contents; }
 body.mode-full #vThumbTextBox > .auto-row { order:-1; }
 body.mode-full #vThumbTextBox > .a2, body.mode-full #vThumbL3Box { flex:1 1 100%; }
 body.mode-full #blkVThumb select { padding:2px 4px !important; min-height:26px; }
-@media (max-width:760px){
-  .tp-row > span { display:none; }
-  #vidThumbPrev { zoom:.92; }
-  #vidThumbArea { grid-template-columns:minmax(0,1fr); }
-  #vidThumbPrev { grid-row:1; }
-  .tp-row { grid-template-columns:1fr; gap:3px; }
-  .tp-row > b small { display:inline; margin-left:4px; }
-  .tp-to button { width:34px; height:28px; }
-}
 body.mode-full #vThumbBtn { display:none; }
-/* ⑥動画のプレビュー：横に並ぶ広さのときだけ、スクロールしても見えるようにする（縦に並ぶと台本に重なるため） */
-@media (min-width:1000px){ .vid-preview { position:sticky; top:96px; } }
+/* ④SNS：左＝動画の確認、右＝書き出しと投稿文。狭いときは、確認 → 書き出し → 投稿文 の順に縦に並ぶ（2026-12-25 すみぽん） */
+.sns-vid { display:flex; flex-wrap:wrap; gap:12px 16px; align-items:flex-start; border-top:1px solid var(--border); margin-top:10px; padding-top:10px; }
+.sns-vid > .vid-preview { flex:1 1 320px; min-width:0; max-width:640px; scroll-margin-top:90px; }
+.sns-vid > .vid-preview > div > div:first-child > span { color:var(--muted) !important; }
+.sns-vid > .sns-side { flex:1 1 300px; min-width:0; }
+.sns-vid > .sns-side > #slotSnsX > #blkSnsX { margin-top:6px !important; padding-top:6px !important; }
+/* 画像投稿：動画より先にするので上に。場所を取らないよう小さく出し、投稿したら見出しを押して閉じる */
+.sns-img-box > summary { cursor:pointer; font-size:12px; font-weight:700; color:var(--text); padding:4px 0; }
+.sns-img-box img { height:96px !important; }
+.tab-panel .sns-img-box textarea { min-height:52px !important; height:52px; }
 
 /* ===== 自動版：現行に近いコンパクト表示（スクロール削減）===== */
 #tabAuto .card { padding:9px 11px; margin-bottom:9px; }
@@ -1125,15 +1156,6 @@ Appier G|4180|818|+96|+13.30%
       <div id="slotVidPrompts" style="flex:0 0 auto;min-width:0;max-width:520px;"></div>
       <div id="slotVidImage" style="flex:0 1 300px;"></div>
     </div>
-    <!-- 横は動画の先頭に入るサムネ（サムネ文言で直す）。縦は動画には入れず、縦動画の書き出しで別の画像として一緒に保存する（縦型サムネの文言で直す。全自動版のときだけ、縦型サムネの欄をここへ移す） -->
-    <div id="vidThumbArea">
-      <div id="slotVidThumb" style="min-width:0;"></div>
-      <div id="vidThumbPrev">
-        <div id="snsHThumb" class="preview-slide-wrap no-dl" title="サムネ（横）"></div>
-        <div id="slotVidVPrev" title="サムネ（縦）"></div>
-      </div>
-      <div id="slotVidVThumb"></div>
-    </div>
     <p style="font-size:11px;color:var(--muted);margin:12px 0 8px;border-top:1px solid var(--border);padding-top:10px;">一括生成で作った台本・スライド文章と、サムネ・ニュース画像から、動くグラフの動画（MP4）を作ります。</p>
     <div class="auto-row">
       <label id="vidMonthsBox" style="display:flex;align-items:center;gap:5px;font-size:12px;color:var(--muted);" title="日経平均・TOPIX のチャートに出す期間">チャートの期間
@@ -1177,7 +1199,6 @@ Appier G|4180|818|+96|+13.30%
     </div>
     <!-- 台本の生成状況（③音声生成の欄は全自動版では出ないので、ここに写す。使ったモデル・降格もわかる） -->
     <div id="vidScriptModelRow" style="font-size:11px;color:var(--muted);margin-top:4px;display:none;">台本：<span id="vidScriptModel"></span></div>
-    <!-- 左にプレビュー（小さめ・スクロールしても見える）、右に場面ごとの台本と操作。狭い画面では縦に並ぶ -->
     <!-- 音声の声・モデル（③音声生成から移す。音声生成のボタンで使う） -->
     <div id="slotVidVoice" style="max-width:640px;margin-top:8px;"></div>
     <!-- 場面ごとの表ができるまで（スライド文章・動画のデータを作る前）は、できた台本をそのまま見せる -->
@@ -1185,15 +1206,34 @@ Appier G|4180|818|+96|+13.30%
       <div style="font-size:11px;color:var(--muted);margin-bottom:3px;">台本（場面ごとの表は、スライド文章ができて動画のデータを作ると出ます。直すときは表が出てからにしてください）</div>
       <textarea id="vidScriptEarlyText" readonly style="min-height:220px !important;"></textarea>
     </div>
-    <!-- 左6：右4。左に場面ごとの台本と操作、右にプレビュー（広い画面ではスクロールしても見える） -->
-    <div style="display:flex;gap:12px;align-items:flex-start;flex-wrap:wrap;margin-top:8px;">
-      <div id="vidControls" style="flex:6 1 420px;min-width:0;background:#fff;color:#1f2937;border-radius:8px;padding:8px 10px;display:none;"></div>
-      <div id="vidPreview" class="vid-preview" style="flex:4 1 320px;min-width:0;"></div>
-    </div>
+    <!-- 場面ごとの台本 → 声・音声生成 → 細かい設定（閉じてある）。動画の確認（プレビュー）は ④SNS（2026-12-25 すみぽん） -->
+    <div id="vidControls" style="background:#fff;color:#1f2937;border-radius:8px;padding:8px 10px;margin-top:8px;display:none;"></div>
+    <!-- 横は動画の先頭に入るサムネ（サムネ文言で直す）。縦は動画には入れず、縦動画の書き出しで別の画像として一緒に保存する（縦型サムネの文言で直す。全自動版のときだけ、縦型サムネの欄をここへ移す） -->
+    <div id="vidThumbBox"><div id="vidThumbArea">
+      <div id="slotVidThumb" style="min-width:0;"></div>
+      <div id="vidThumbPrev">
+        <div id="snsHThumb" class="preview-slide-wrap no-dl" title="サムネ（横）"></div>
+        <div id="slotVidVPrev" title="サムネ（縦）"></div>
+      </div>
+      <div id="slotVidVThumb"></div>
+    </div></div>
   </div>
 
   <div class="card full-only">
     <h2>④ SNS</h2>
+    <!-- 画像投稿（2026-12-13 すみぽん）：1枚目に縦サムネ（3:4）、そのあとに動画の各スライド（表紙は除く）を、描き終わった状態の画像（1080×1440・3:4）でまとめて書き出す。週間まとめと同じく 📤 共有 で各 SNS へ -->
+    <details class="sns-img-box" data-m="jp" open>
+      <summary onclick="snsImgFold(this)" title="投稿が終わったら閉じておけます（その日のあいだ閉じたまま）">画像投稿（動画のスライド）</summary>
+      <div class="auto-row">
+        <span class="sns-img-ratio-slot"></span>
+        <button class="btn-sm" onclick="snsImgMake(this)" title="1枚目に縦サムネ、そのあとに③動画の各スライド（表紙は除く）を、描き終わった状態の画像（左で選んだ大きさ：4:5＝1080×1350・3:4＝1080×1440）にまとめる">🖼 スライド画像を作る</button>
+        <span id="snsImgStatus" style="font-size:11px;color:var(--muted);"></span>
+      </div>
+      <div id="snsImgResult"></div>
+    </details>
+    <div class="sns-vid">
+      <div id="vidPreview" class="vid-preview"></div>
+      <div class="sns-side">
     <div class="auto-row">
       <!-- 動画のボタンは部品が vidExportSlot（横：サムネ入りの MP4 だけ）/ vidExportSlotV（縦：サムネ無しの MP4 と 9:16 の縦サムネ画像を別ファイルで）に置く -->
       <span id="vidExportSlot"></span>
@@ -1207,15 +1247,7 @@ Appier G|4180|818|+96|+13.30%
       <span id="snsVThumbStatus" style="font-size:11px;color:var(--muted);"></span>
     </div>
     <div id="slotSnsX"></div>
-    <!-- 画像投稿（2026-12-13 すみぽん）：1枚目に縦サムネ（3:4）、そのあとに動画の各スライド（表紙は除く）を、描き終わった状態の画像（1080×1440・3:4）でまとめて書き出す。週間まとめと同じく 📤 共有 で各 SNS へ -->
-    <div style="border-top:1px solid var(--border);margin-top:10px;padding-top:10px;">
-      <div class="auto-row">
-        <strong style="font-size:12px;color:var(--text);">画像投稿（動画のスライド）</strong>
-        <span class="sns-img-ratio-slot"></span>
-        <button class="btn-sm" onclick="snsImgMake(this)" title="1枚目に縦サムネ、そのあとに③動画の各スライド（表紙は除く）を、描き終わった状態の画像（左で選んだ大きさ：4:5＝1080×1350・3:4＝1080×1440）にまとめる">🖼 スライド画像を作る</button>
-        <span id="snsImgStatus" style="font-size:11px;color:var(--muted);"></span>
       </div>
-      <div id="snsImgResult"></div>
     </div>
   </div>
   <div id="autoStatusBar"><span class="spin"></span><span id="autoStatusMsg">処理中…</span></div>
@@ -1327,6 +1359,25 @@ Appier G|4180|818|+96|+13.30%
       <button class="btn-sm" data-btn="米国版 動画のデータを作る" onclick="usVidBuild(this)" title="取得データ・レポート・台本から動画の場面を作り直す（AI は呼ばない）">🎬 動画のデータを作る</button>
       <button class="btn-sm" data-btn="米国版 一言・まとめを AI で作る" onclick="usVidScreenAi(this)" title="冒頭に大きく出す一言と、最後のまとめを AI で作る">✍ 一言・まとめを AI で作る</button>
       <span id="usVidStatus" class="mut"></span></div>
+    <!-- ニュースのスライドの見出し・国旗・本文を手で直す（us.js の usNewsRender） -->
+    <div id="usNewsEdit"></div>
+    <!-- 動画の部品ができたら、操作部の「音声生成」の横へ移す（us.js の usVidPlace） -->
+    <div id="usVoiceBox">
+    <div class="auto-row"><strong>読み上げ</strong>
+      声 <select id="usTtsVoice" style="background:var(--bg);border:1px solid var(--border);color:var(--text);padding:4px 6px;border-radius:5px;font-size:12px;min-height:32px;"></select>
+      音声モデル <select id="usTtsModel" style="background:var(--bg);border:1px solid var(--border);color:var(--text);padding:4px 6px;border-radius:5px;font-size:12px;min-height:32px;"></select>
+      <span class="mut">東証版の ⚙設定 の「声」「モデル」と同じ1つの設定です。変えたあとは、下の「音声を再生成」で作り直すと反映します。</span></div>
+    <!-- 読み上げの頭・尻の雑音を手で消す（東証版の vidEdgeRows と同じ。中身は vidRenderEdgeRows が出す） -->
+    <div id="usVidEdgeRows"></div>
+    </div>
+    <!-- 場面ごとの台本 → 音声生成 → 細かい設定（閉じてある）。動画の確認（プレビュー）は ④SNS（2026-12-25 すみぽん） -->
+    <div id="usVidControls" style="background:#fff;color:#1f2937;border-radius:8px;padding:8px 10px;margin-top:8px;display:none;"></div>
+    <div class="auto-row" style="margin-top:10px;"><strong>台本</strong>
+      <button class="btn-sm" data-btn="米国版 台本の再生成" onclick="usRegen('script', this)">🔁 再生成</button>
+      <button class="btn-mini" data-btn="米国版 📋 台本" onclick="usCopy('usScript', this)">📋</button>
+      <span id="usScriptStatus" class="mut"></span></div>
+    <textarea id="usScript" oninput="usScriptChanged()" onchange="usScriptApply()" style="min-height:260px;" title="直して欄の外を押すと、上の場面ごとの台本にも反映します"></textarea>
+    <div style="border-top:1px solid var(--border);margin-top:10px;padding-top:8px;">
     <div class="auto-row"><strong>サムネの案</strong>
       <select id="usThumbPick" onchange="usThumbPickChanged()" style="flex:1;min-width:240px;background:var(--bg);border:1px solid var(--border);color:var(--text);padding:4px 6px;border-radius:5px;font-size:12px;min-height:32px;"></select>
       上段の指数 <select id="usThumbIdx" onchange="usThumbPickChanged()" style="background:var(--bg);border:1px solid var(--border);color:var(--text);padding:4px 6px;border-radius:5px;font-size:12px;min-height:32px;"></select>
@@ -1339,24 +1390,8 @@ Appier G|4180|818|+96|+13.30%
       1段目 <textarea id="usVThumb1" rows="2" onchange="usVThumbChanged()" style="flex:1;min-width:150px;min-height:44px;margin-top:0;"></textarea>
       2段目 <textarea id="usVThumb2" rows="2" onchange="usVThumbChanged()" style="flex:1;min-width:150px;min-height:44px;margin-top:0;"></textarea>
       <span class="mut">縦動画の書き出しで、別の画像として一緒に保存します。欄の中の改行が、そのまま改行の位置になります。初期値は上の上段・中段で、「は」「の」のあとで改行します。</span></div>
-    <!-- ニュースのスライドの見出し・国旗・本文を手で直す（us.js の usNewsRender） -->
-    <div id="usNewsEdit"></div>
     <div id="usThumbPreview" style="display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap;margin:4px 0;"></div>
-    <div class="auto-row"><strong>読み上げ</strong>
-      声 <select id="usTtsVoice" style="background:var(--bg);border:1px solid var(--border);color:var(--text);padding:4px 6px;border-radius:5px;font-size:12px;min-height:32px;"></select>
-      音声モデル <select id="usTtsModel" style="background:var(--bg);border:1px solid var(--border);color:var(--text);padding:4px 6px;border-radius:5px;font-size:12px;min-height:32px;"></select>
-      <span class="mut">東証版の ⚙設定 の「声」「モデル」と同じ1つの設定です。変えたあとは、下の「音声を再生成」で作り直すと反映します。</span></div>
-    <!-- 読み上げの頭・尻の雑音を手で消す（東証版の vidEdgeRows と同じ。中身は vidRenderEdgeRows が出す） -->
-    <div id="usVidEdgeRows"></div>
-    <div style="display:flex;gap:12px;align-items:flex-start;flex-wrap:wrap;margin-top:8px;">
-      <div id="usVidControls" style="flex:6 1 420px;min-width:0;background:#fff;color:#1f2937;border-radius:8px;padding:8px 10px;display:none;"></div>
-      <div id="usVidPreview" class="vid-preview" style="flex:4 1 320px;min-width:0;"></div>
     </div>
-    <div class="auto-row" style="margin-top:10px;"><strong>台本</strong>
-      <button class="btn-sm" data-btn="米国版 台本の再生成" onclick="usRegen('script', this)">🔁 再生成</button>
-      <button class="btn-mini" data-btn="米国版 📋 台本" onclick="usCopy('usScript', this)">📋</button>
-      <span id="usScriptStatus" class="mut"></span></div>
-    <textarea id="usScript" oninput="usScriptChanged()" onchange="usScriptApply()" style="min-height:260px;" title="直して欄の外を押すと、上の場面ごとの台本にも反映します"></textarea>
     <div class="auto-row" style="margin-top:8px;"><strong>場面のデータ</strong>
       <button class="btn-mini" data-btn="米国版 📋 動画のデータ（JSON）" onclick="usCopyVideoData(this)" title="動画の部品に渡す形（JSON）をコピー">📋</button></div>
     <div id="usVideoData"></div>
@@ -1364,27 +1399,32 @@ Appier G|4180|818|+96|+13.30%
 
   <div class="card us-step" data-step="n">
     <h2>④ SNS（米国）</h2>
-    <div class="auto-row"><strong>動画</strong>
-      <!-- 書き出しのボタンは動画の部品が置く（③動画で動画のデータを作ったあと） -->
-      <span id="usVidExport"></span><span id="usVidExportV"></span>
-      <span class="mut" id="usVidExportHint">③動画で「動画のデータを作る」を押すと、ここに書き出しのボタンが出ます。</span></div>
-    <div class="auto-row"><strong>サムネ案</strong>
-      <button class="btn-sm" data-btn="米国版 サムネ案の再生成" onclick="usRegen('sns', this)">🔁 再生成</button>
-      <button class="btn-mini" data-btn="米国版 📋 サムネ案" onclick="usCopy('usSnsThumb', this)">📋</button>
-      <span id="usSnsStatus" class="mut"></span></div>
-    <textarea id="usSnsThumb" oninput="usSnsChanged()" style="min-height:110px;"></textarea>
-    <div class="auto-row" style="margin-top:8px;"><strong>X投稿文</strong>
-      <button class="btn-mini" data-btn="米国版 📋 X投稿文" onclick="usCopy('usSnsX', this)">📋</button></div>
-    <textarea id="usSnsX" oninput="usSnsChanged()" style="min-height:140px;"></textarea>
     <!-- 画像投稿（2026-12-15 すみぽん。東証版の ④SNS の画像投稿と同じ）：1枚目に縦サムネ（3:4）、そのあとに③動画の各場面（表紙は除く）を描き終わった状態の画像（1080×1440）で。us.js の usImgMake -->
-    <div style="border-top:1px solid var(--border);margin-top:10px;padding-top:10px;">
+    <details class="sns-img-box" data-m="us" open>
+      <summary onclick="snsImgFold(this)" title="投稿が終わったら閉じておけます（その日のあいだ閉じたまま）">画像投稿（動画のスライド）</summary>
       <div class="auto-row">
-        <strong style="font-size:12px;color:var(--text);">画像投稿（動画のスライド）</strong>
         <span class="sns-img-ratio-slot"></span>
         <button class="btn-sm" onclick="usImgMake(this)" title="1枚目に縦サムネ、そのあとに③動画の各場面（表紙は除く）を、描き終わった状態の画像（左で選んだ大きさ：4:5＝1080×1350・3:4＝1080×1440）にまとめる">🖼 スライド画像を作る</button>
         <span id="usImgStatus" class="mut"></span>
       </div>
       <div id="usImgResult"></div>
+    </details>
+    <div class="sns-vid">
+      <div id="usVidPreview" class="vid-preview"></div>
+      <div class="sns-side">
+    <div class="auto-row"><strong>動画</strong>
+      <!-- 書き出しのボタンは動画の部品が置く（③動画で動画のデータを作ったあと） -->
+      <span id="usVidExport"></span><span id="usVidExportV"></span>
+      <span class="mut" id="usVidExportHint">③動画で「動画のデータを作る」を押すと、ここに書き出しのボタンが出ます。</span></div>
+    <div class="auto-row" style="margin-top:8px;"><strong>X投稿文</strong>
+      <button class="btn-mini" data-btn="米国版 📋 X投稿文" onclick="usCopy('usSnsX', this)">📋</button></div>
+    <textarea id="usSnsX" oninput="usSnsChanged()" style="min-height:140px;"></textarea>
+    <div class="auto-row"><strong>サムネ案</strong>
+      <button class="btn-sm" data-btn="米国版 サムネ案の再生成" onclick="usRegen('sns', this)">🔁 再生成</button>
+      <button class="btn-mini" data-btn="米国版 📋 サムネ案" onclick="usCopy('usSnsThumb', this)">📋</button>
+      <span id="usSnsStatus" class="mut"></span></div>
+    <textarea id="usSnsThumb" oninput="usSnsChanged()" style="min-height:110px;"></textarea>
+      </div>
     </div>
   </div>
 </div><!-- /#tabUs -->
@@ -1683,7 +1723,7 @@ function thumbIdeasReplaced(oldText){
 function thumbPickRender(){
   const box=document.getElementById('thumbPick'); if(!box) return;
   const set=thumbIdeas(), cur=thumbParts();
-  if(!set.ideas.length){ box.innerHTML='<div class="tp-row" style="font-size:11px;color:var(--muted);">サムネ案ができると、ここで文言を選んで、好きな段に入れられます</div>'; return; }
+  if(!set.ideas.length){ box.innerHTML='<div style="font-size:11px;color:var(--muted);margin-top:4px;">サムネ案ができると、ここで文言を選んで、好きな段に入れられます</div>'; return; }
   const cell=(key, empty)=>{
     const t=thumbCand(key, set);
     if(!t) return `<div class="tp-opt" style="opacity:.6;">${empty||''}</div>`;
@@ -1691,7 +1731,7 @@ function thumbPickRender(){
     return `<div class="tp-opt${on.some(Boolean)?' on':''}"><span>${autoEsc(t.replace(/[*#%]/g,''))}</span><span class="tp-to">`+[0,1,2].map(k=>
       `<button type="button" class="${on[k]?'on':''}" aria-pressed="${on[k]}" aria-label="${autoEsc(t.replace(/[*#%]/g,''))}を${k+1}段目に入れる" title="${k+1}段目に入れる" onclick="thumbPickSet(${k},'${key}')">${k+1}</button>`).join('')+'</span></div>';
   };
-  box.innerHTML=`<div class="tp-row"><b>値動き</b>${cell('m','終値がまだありません <button class="btn-mini" data-btn="サムネの値動きを取り直す" onclick="thumbLoadMoves(true)" title="日経平均の値動きを取り直す">🔄</button>')}<span style="grid-column:3 / -1;align-self:center;font-size:11px;color:var(--muted);">1・2・3 を押すと、その段に入ります</span></div>`
+  box.innerHTML=`<div class="tp-row"><b>値動き</b>${cell('m','終値がまだありません <button class="btn-mini" data-btn="サムネの値動きを取り直す" onclick="thumbLoadMoves(true)" title="日経平均の値動きを取り直す">🔄</button>')}<span class="tp-hint">1・2・3 を押すと、その段に入ります</span></div>`
     +set.ideas.map(x=>`<div class="tp-row"><b>案${x.no}${x.no===set.best?'<small>おすすめ</small>':''}</b>${[0,1,2].map(k=>cell(x.no+k)).join('')}</div>`).join('');
 }
 
@@ -2901,7 +2941,7 @@ function autoStep(k){
   if(k==='7'){ try{ vThumbSyncFromThumb(false); vThumbBandsChanged(); }catch(e){} }
   // ⑥動画を開いたら、前に作った動画のデータがあれば読み込む
   // ④SNS の書き出しボタンも動画の部品が置くので、④を先に開いたときも読み込む（AI・読み上げは呼ばない）
-  if(k==='n' && typeof vidHandle!=='undefined' && !vidHandle){ try{ vidOpen(); }catch(e){ console.warn(e); } }
+  if(k==='n'){ snsImgFoldApply('jp'); if(typeof vidHandle!=='undefined'){ try{ if(vidHandle) vidEnsureThumbs(); else vidOpen(); }catch(e){ console.warn(e); } } }
   if(k==='v'){ try{ vidOpen(); }catch(e){ console.warn(e); } try{ vidScriptEarlyRender(); }catch(e){} try{ vThumbSyncFromThumb(false); vThumbBandsChanged(); renderHThumbPreview(); }catch(e){} }
   if(k==='s'){ try{ ssgBgmRender(); }catch(e){ console.warn(e); } if(ssgDotTimer) ssgDotRefresh(); else ssgAclRefresh(); }
   // ④SNS を開いたら、⑤出力と同じくサムネ文言を縦型サムネへ流し込む
@@ -4964,7 +5004,7 @@ function ssgSyncBoot(){
 
 const VID_KEY = SSG_PREFIX + 'video';
 const VID_SCRIPT = 'assets/kessan-viz.js';
-const VID_SCRIPT_VER = '9154e2c021';   // 部品の版。kessan-visualizer の npm run to-tse がバンドルの中身から書き換える（変わったときだけブラウザが取り直す）
+const VID_SCRIPT_VER = 'a65a911071';   // 部品の版。kessan-visualizer の npm run to-tse がバンドルの中身から書き換える（変わったときだけブラウザが取り直す）
 let vidHandle = null;
 function vidStatus(msg){ const el=document.getElementById('vidStatus'); if(el) el.textContent=msg||''; }
 function vidLoadSaved(){ try{ return JSON.parse(localStorage.getItem(VID_KEY)||'null'); }catch(e){ return null; } }
@@ -5236,6 +5276,7 @@ async function vidMountNow(force){
   const props={
     data, settings:await ntApplyTse(saved.settings||null,'jp'), namespace:data.date,
     controlsEl:document.getElementById('vidControls'),
+    onShowScene:()=>{ autoStep('n'); document.getElementById('vidPreview').scrollIntoView(); },   // プレビューは ④SNS にある
     tts:(t)=>{ vidCallRecord(t); return KV.tse.fetchTts('/api/tts', voice(), model())(ssgTtsText(t)); },   // 送る文だけ、読み間違える数を漢数字に（assets/ssg-core.js）。   // どの場面が同じ1本か覚える（✂ を1本ずつ入れるため）
     audioStore:vidAudioStore(`tse/${data.date}`),   // ✂ 頭・尻の雑音：保存してある音声に、読むときに入れる（毎回新しく渡して読み直させる）
     // ③で作った読み上げ（台本が同じなら、TTS を呼ばずにこれを場面ごとに切り分ける）
@@ -5335,9 +5376,9 @@ function renderHThumbPreview(){
   area.style.cssText=`display:block;flex:none;width:${w}px;height:${h}px;`;
   area.innerHTML=`<div style="position:absolute;top:0;left:0;width:${SLIDE_W}px;height:${SLIDE_H}px;transform:scale(${scale});transform-origin:top left;pointer-events:none;">${slideThumb(t)}</div>`;
 }
-// ⑥動画の操作部（部品が描く）に、ツールの欄を差し込む。音声を作る前に決めるもの（声・音声モデル）は音声生成の前、あとから変えられるもの（チャートの期間）は台本の表の中
+// ⑥動画の操作部（部品が描く）に、ツールの欄を差し込む。声・音声モデルは音声生成の前、チャートの期間は「細かい設定」の中
 function vidPlaceInPanel(tries){
-  const voiceSlot=document.getElementById('tsePanelVoiceSlot'), tableSlot=document.getElementById('tsePanelTableSlot');
+  const voiceSlot=document.querySelector('#vidControls #tsePanelVoiceSlot'), tableSlot=document.querySelector('#vidControls #tsePanelTableSlot');   // 米国版の部品にも同じ id があるので、東証の操作部の中から探す
   if(!voiceSlot || !tableSlot){ if((tries||0)<40) requestAnimationFrame(()=>vidPlaceInPanel((tries||0)+1)); return; }
   const v=document.getElementById('blkTtsVoice'); if(v && autoIsFull() && v.parentNode!==voiceSlot) voiceSlot.appendChild(v);
   const m=document.getElementById('vidMonthsBox'); if(m && m.parentNode!==tableSlot) tableSlot.appendChild(m);
@@ -6059,6 +6100,10 @@ async function snsImgMake(btn){
   }catch(e){ snsImgStatus('❌ '+e.message,'error'); }
   finally{ btn.disabled=false; }
 }
+// 画像投稿の欄の開け閉め：閉じたら、その日（作業の日付）のあいだは閉じたまま。次の日はまた開く（2026-12-25 すみぽん）
+function snsImgFoldDate(m){ try{ const o=m==='us'?usVidLoad():vidLoadSaved(); return (o&&o.data&&o.data.date)||''; }catch(e){ return ''; } }
+function snsImgFold(sum){ const d=sum.parentElement, m=d.dataset.m; setTimeout(()=>{ try{ if(d.open) localStorage.removeItem('ssgSnsImgFold:'+m); else localStorage.setItem('ssgSnsImgFold:'+m, snsImgFoldDate(m)); }catch(e){} }, 0); }
+function snsImgFoldApply(m){ const d=document.querySelector(`.sns-img-box[data-m="${m}"]`); if(!d) return; let v=null; try{ v=localStorage.getItem('ssgSnsImgFold:'+m); }catch(e){} d.open=!(v!==null && v===snsImgFoldDate(m)); }
 function snsImgRender(){
   const el=document.getElementById('snsImgResult'); if(!el || !snsImgOut) return;
   const o=snsImgOut, canShare=!!(navigator.canShare && window.File);

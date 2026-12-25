@@ -75,6 +75,7 @@ function usStep(k){
   if(k === 'v') usRenderVideo();
   if(k === 's' && typeof ssgDotTimer !== 'undefined'){ if(ssgDotTimer) ssgDotRefresh(); else ssgAclRefresh(); }
   // ③動画・④SNS（書き出しのボタンは部品が置く）を開いたら、前に作った動画のデータがあれば読み込む（AI・読み上げは呼ばない）
+  if(k === 'n' && typeof snsImgFoldApply === 'function') snsImgFoldApply('us');
   if((k === 'v' || k === 'n') && typeof usVidOpen === 'function'){ try{ usVidOpen(); }catch(e){ console.warn(e); } }
   usPersist();
 }
@@ -975,6 +976,7 @@ async function usVidMountNow(force){
   const props = {
     data, settings: await ntApplyTse(saved.settings || null, 'us'), namespace: 'us-' + data.date,   // 最後の note の案内（index.html の ntApplyTse）
     controlsEl: document.getElementById('usVidControls'),
+    onShowScene: () => { usStep('n'); document.getElementById('usVidPreview').scrollIntoView(); },   // プレビューは ④SNS にある
     tts: (t) => { US_EDGE.record(t); return KV.tse.fetchTts('/api/tts', voice(), model())(ssgTtsText(t)); },   // 送る文だけ、読み間違える数を漢数字に（assets/ssg-core.js）。   // どの場面が同じ1本か覚える（✂ を1本ずつ入れるため）
     audioStore: vidAudioStore('tse/us-' + data.date, US_EDGE),   // ✂ 頭・尻の雑音：保存してある音声に、読むときに入れる（毎回新しく渡して読み直させる）
     transcribe: async (blob) => {
@@ -998,8 +1000,15 @@ async function usVidMountNow(force){
   };
   document.getElementById('usVidControls').style.display = '';
   const hint = document.getElementById('usVidExportHint'); if(hint) hint.style.display = 'none';
-  if(usVidHandle){ usVidHandle.update(props); return; }
+  if(usVidHandle){ usVidHandle.update(props); usVidPlace(); return; }
   usVidHandle = KV.tse.mount(document.getElementById('usVidPreview'), props);
+  usVidPlace();
+}
+// 声・音声モデルと ✂ の欄を、動画の部品の「音声生成」の横（台本の表の下）へ移す（東証版の vidPlaceInPanel と同じ）
+function usVidPlace(tries){
+  const slot = document.querySelector('#usVidControls #tsePanelVoiceSlot'), v = document.getElementById('usVoiceBox');
+  if(!slot){ if((tries || 0) < 40) requestAnimationFrame(() => usVidPlace((tries || 0) + 1)); return; }
+  if(v && v.parentNode !== slot) slot.appendChild(v);
 }
 function usVidOpen(){ usVidMount(!!usVidHandle).catch(e => usVidStatus('❌ ' + e.message, 'error')); }
 
