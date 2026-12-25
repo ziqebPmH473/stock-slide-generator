@@ -392,19 +392,18 @@ body.mode-full .auto-only { display:none !important; }
   .tp-row > .tp-hint { display:block; grid-column:3 / -1; align-self:center; font-size:11px; color:var(--muted); }
   .tp-to button { width:24px; height:24px; }
 }
-/* 全自動版の③動画：サムネは1つのまとまりに詰める（2026-12-25 すみぽん「スペース取りすぎ」）。広いとき：左＝候補と文言、右＝横・縦のプレビュー、下＝縦の文言。狭いとき：プレビューを上に。
+/* 全自動版の③動画：サムネは1つのまとまりに詰める（2026-12-25 すみぽん「スペース取りすぎ」）。
+   どの幅でも上から、横・縦のプレビュー → サムネ文言 → 縦の文言 → 再生成と候補（案1〜3）。
    AI の案の全文と日経平均の値動きは「案の全文」を押したときだけ出す（候補に同じ文言が出ているため） */
 #vidThumbBox { container-type:inline-size; border-top:1px solid var(--border); margin-top:12px; padding-top:8px; }
 #vidThumbArea { display:grid; grid-template-columns:minmax(0,1fr); gap:6px 14px; align-items:start; }
-#vidThumbPrev { display:flex; gap:8px; align-items:flex-start; grid-row:1; }
+#vidThumbPrev { display:flex; gap:8px; align-items:flex-start; }
 @container (max-width:340px){ #vidThumbPrev { zoom:.88; } }
 @container (max-width:295px){ #vidThumbPrev { zoom:.75; } }
-@container (min-width:960px){ #vidThumbArea { grid-template-columns:minmax(0,1fr) auto; } #vidThumbPrev { grid-row:auto; padding-top:4px; } }
-#slotVidVThumb { grid-column:1 / -1; min-width:0; }
+#vidThumbArea > * { min-width:0; }
 body.mode-full #blkThumbText { display:flex; flex-direction:column; align-items:stretch; gap:0; margin-top:0 !important; }
 body.mode-full #blkThumbText .auto-row { height:auto; min-height:28px; }
 body.mode-full #blkThumbText:not(.raw-open) :is(#autoSnsThumb, #thumbMoves) { display:none; }
-body.mode-full #thumbTextBox { order:2; margin-top:4px; }
 body.mode-full #tabAuto #autoThumbInput { min-height:36px !important; height:auto; margin-top:0; padding:7px 10px; field-sizing:content; }
 body.mode-full #vThumbTextBox > .a2 { grid-template-columns:1fr 1fr !important; gap:8px; margin-top:0 !important; }
 body.mode-full #tabAuto #vThumbTextBox textarea { min-height:46px !important; height:46px; margin-top:0; padding:4px 10px; line-height:1.4; }
@@ -1211,12 +1210,13 @@ Appier G|4180|818|+96|+13.30%
     <div id="vidControls" style="background:#fff;color:#1f2937;border-radius:8px;padding:8px 10px;margin-top:8px;display:none;"></div>
     <!-- 横は動画の先頭に入るサムネ（サムネ文言で直す）。縦は動画には入れず、縦動画の書き出しで別の画像として一緒に保存する（縦型サムネの文言で直す。全自動版のときだけ、縦型サムネの欄をここへ移す） -->
     <div id="vidThumbBox"><div id="vidThumbArea">
-      <div id="slotVidThumb" style="min-width:0;"></div>
       <div id="vidThumbPrev">
         <div id="snsHThumb" class="preview-slide-wrap no-dl" title="サムネ（横）"></div>
         <div id="slotVidVPrev" title="サムネ（縦）"></div>
       </div>
+      <div id="slotVidThumbText"></div>
       <div id="slotVidVThumb"></div>
+      <div id="slotVidThumb"></div>
     </div></div>
   </div>
 
@@ -2737,7 +2737,7 @@ function clearThumb(){
 // 全自動版と自動版は同じ画面（#tabAuto）。全自動版のときだけ ⑥動画・台本の区切り・一括生成のあとの動画データ作成が加わる
 function autoIsFull(){ return document.body.classList.contains('mode-full'); }
 // 全自動版では、④スライド・⑤出力にある部品を ③動画・④SNS へ移す（同じ部品を動かすので、入力中の内容もそのまま）。自動版に戻すと元の場所へ
-const AUTO_BLOCKS = [['blkPrompts','slotVidPrompts'],['blkImages','slotVidImage'],['blkThumbText','slotVidThumb'],['blkTtsVoice','slotVidVoice'],['blkVThumb','slotVidVThumb'],['vThumbPreviewWrap','slotVidVPrev'],['blkSnsX','slotSnsX']];
+const AUTO_BLOCKS = [['blkPrompts','slotVidPrompts'],['blkImages','slotVidImage'],['blkThumbText','slotVidThumb'],['thumbTextBox','slotVidThumbText'],['blkTtsVoice','slotVidVoice'],['blkVThumb','slotVidVThumb'],['vThumbPreviewWrap','slotVidVPrev'],['blkSnsX','slotSnsX']];
 function autoPlaceBlocks(full){
   for(const [id, slot] of AUTO_BLOCKS){
     const el=document.getElementById(id); if(!el) continue;
