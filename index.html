@@ -352,6 +352,13 @@ body.mode-full .auto-only { display:none !important; }
 #vidControls #blkTtsVoice select, #vidControls #vidMonthsBox select { background:#fff !important; color:#1f2937 !important; border-color:#cbd5e1 !important; padding:4px 6px !important; font-size:12px !important; }
 /* サムネ案（ボタンあり）とサムネ文言（ボタンなし）の見出しの高さをそろえて、下の入力欄の段を合わせる */
 #blkThumbText .auto-row { height:34px; align-items:center; margin-bottom:0; }
+/* サムネの候補：段ごとに1行、案を横に並べる */
+#thumbPick { grid-column:1 / -1; }
+.tp-row { display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin-top:6px; }
+.tp-row > b { flex:0 0 auto; min-width:3.2em; font-size:11px; color:var(--text); }
+.tp-opt { background:var(--bg); border:1px solid var(--border); color:var(--text); border-radius:5px; padding:6px 10px; font-size:12px; cursor:pointer; text-align:left; }
+.tp-opt.on { border-color:#5ce1e6; box-shadow:inset 0 0 0 1px #5ce1e6; font-weight:700; }
+.tp-opt small { color:var(--muted); font-weight:400; }
 /* 全自動版の SNS：縦型サムネは左にプレビュー、右に設定と1段目・2段目（縦に並べる）。ダウンロードは上の行にまとめる */
 body.mode-full #blkVThumb { display:grid; grid-template-columns:auto 1fr; column-gap:16px; align-items:start; }
 body.mode-full #blkVThumb > #vThumbPreviewWrap { grid-column:1; grid-row:1 / span 2; margin-top:8px !important; }
@@ -870,7 +877,7 @@ Appier G|4180|818|+96|+13.30%
           <button class="btn-sm" data-btn="サムネ案の再生成" onclick="autoGenerateSns(this)">🔁 再生成</button>
           <button class="btn-mini" onclick="autoCopyEl('autoSnsThumb',this)">📋</button>
           <span id="autoSnsStatus" style="font-size:11px;color:var(--muted);"></span></div>
-        <textarea id="autoSnsThumb"></textarea>
+        <textarea id="autoSnsThumb" oninput="thumbPickRender()"></textarea>
         <div id="thumbMoves" style="font-size:11px;color:var(--muted);margin-top:4px;line-height:1.7;"></div>
       </div>
       <div>
@@ -878,6 +885,8 @@ Appier G|4180|818|+96|+13.30%
           <span style="font-size:10px;color:var(--muted);">：で上中下段/<span style="color:#ff914d">*橙*</span><span style="color:#5ce1e6">#水#</span><span style="color:#ffde59">%黄%</span></span></div>
         <textarea id="autoThumbInput" oninput="autoSyncThumb()"></textarea>
       </div>
+      <!-- サムネ案（①〜③）から、段ごとに別々に選ぶ（2026-12-25 すみぽん）。押した段だけサムネ文言が入れ替わる -->
+      <div id="thumbPick"></div>
     </div>
 
     <div class="img-cards" id="blkImages" style="margin-top:8px;">
@@ -1554,12 +1563,12 @@ function thumbMoveWord(pct, prevPct){
   return size ? size+(up?'高':'安') : (up?'上昇':'下落');
 }
 // 日経平均の日足（株探）から、前日までの7営業日と当日の値動きを出し、サムネ文言が初期値のままなら1段目を入れ替える
-let thumbMovesSeq=0, thumbMovesDay='';
+let thumbMovesSeq=0, thumbMovesDay='', thumbWordKnown=false;   // thumbWordKnown：当日の終値から thumbWord を決めたか
 async function thumbLoadMoves(force){
   const box=document.getElementById('thumbMoves'); if(!box) return;
   const day=ssgBizDay();
   if(!force && day===thumbMovesDay) return;
-  thumbMovesDay=day; const seq=++thumbMovesSeq;
+  thumbMovesDay=day; thumbWordKnown=false; const seq=++thumbMovesSeq;
   const reload=' <button class="btn-mini" data-btn="サムネの値動きを取り直す" onclick="thumbLoadMoves(true)" title="値動きを取り直す">🔄</button>';
   box.textContent='日経平均の値動きを取得中…';
   try{
@@ -1579,18 +1588,79 @@ async function thumbLoadMoves(force){
       html+=`<div>当日 ${fmt(cur)} → <strong style="color:var(--text);">${thumbWord}</strong></div>`;
       // 自動版の欄は入力すると手動版の欄にも写る。手動版だけ初期値のまま残っている場合も入れ替える
       const a=document.getElementById('autoThumbInput'), t=document.getElementById('thumbInput');
-      if(a && thumbIsDefault(a.value) && a.value.trim()!==thumbDefault()) apSetValue('autoThumbInput', thumbDefault());
+      if(a && thumbIsDefault(a.value) && a.value.trim()!==thumbDefault()) thumbSetText(thumbDefault());
       if(t && thumbIsDefault(t.value) && t.value.trim()!==thumbDefault()) apSetValue('thumbInput', thumbDefault());
     }else{
       const [,m,d]=day.split('-');
       html+=`<div>当日（${+m}/${+d}）の終値はまだ出ていません。1段目は自動で入れていません</div>`;
     }
     box.innerHTML=html;
+    thumbWordKnown=!!cur;
+    thumbAutoFill(); thumbPickRender();
   }catch(e){
     if(seq!==thumbMovesSeq) return;
-    thumbMovesDay='';
+    thumbMovesDay=''; thumbPickRender();
     box.innerHTML='⚠ 日経平均の値動きを取得できませんでした（'+String(e.message||e).replace(/[<>&]/g,'')+'）'+reload;
   }
+}
+// ---------- サムネの候補を段ごとに選ぶ（2026-12-25 すみぽん「東証の方も候補から選択。2段目・3段目を別で、3段×3種類」）----------
+// 選んだ印は保存しない。サムネ文言のその段が候補と同じか（色の印 * # % は除いて比べる）で決めるので、色を付けても選んだままに見える
+const thumbPlain=t=>String(t||'').replace(/[*#%\s]/g,'');
+function thumbTopText(){ return '日経平均は*'+thumbWord+'*'; }
+// サムネ案の欄の ①〜③（上段／中段／下段）→ { ideas:[{no, parts:[上,中,下]}], best:最有力の番号 }
+function thumbIdeas(text){
+  const t=String(text==null ? ((document.getElementById('autoSnsThumb')||{}).value||'') : text);
+  const ideas=t.split(/\r?\n/).map(l=>l.trim().match(/^([①②③])\s*(.+)$/)).filter(Boolean)
+    .map(m=>({ no:m[1], parts:m[2].split(/[／/]/).map(x=>x.replace(/[：:]/g,'').trim()) })).filter(x=>x.parts.length===3 && x.parts.every(Boolean));
+  const b=(t.match(/最有力\s*[：:]\s*([①②③])/)||[])[1];
+  return { ideas, best:(ideas.find(x=>x.no===b)||ideas[0]||{}).no||'' };
+}
+// 段（0〜2）の候補。1段目だけ、先頭に日経平均の値動きを置く（当日の終値が取れるまでは空＝選べない。仮の「大幅高」を選ばせない）
+function thumbOptions(row, set){
+  const o=set.ideas.map(x=>({ no:x.no, text:x.parts[row], best:x.no===set.best }));
+  return row===0 ? [{ no:'値動き', text:thumbWordKnown ? thumbTopText() : '' }].concat(o) : o;
+}
+function thumbParts(){ return ((document.getElementById('autoThumbInput')||{}).value||'').trim().split(/[：:]/).map(x=>x.trim()); }
+// サムネ文言を入れ替える。縦型サムネも、手で直していなければ（いまのサムネ文言から入れたままなら）ついていく
+function thumbSetText(text){
+  const vals=[1,2,3].slice(0,vThumbBandCount()).map(i=>((document.getElementById('vThumbL'+i)||{}).value||'').trim());
+  const auto=vThumbSplitSource(((document.getElementById('thumbInput')||{}).value||'').trim(), vThumbBandCount()).map(t=>String(t||'').trim());
+  const follow=vals.some(Boolean) && vals.every((v,i)=>v===auto[i]);
+  apSetValue('autoThumbInput', text);   // 入力の扱いになり、手動版の欄・保存・横のプレビューにも写る
+  if(follow) vThumbSyncFromThumb(true);
+  else { renderVThumbPreview(); vidEnsureThumbs(); }
+}
+function thumbPickSet(row, i){
+  const set=thumbIdeas(), o=thumbOptions(row, set)[i]; if(!o || !o.text) return;
+  const cur=thumbParts(), best=set.ideas.find(x=>x.no===set.best);
+  const parts=[0,1,2].map(k=> k===row ? o.text : (cur[k] || (k===0 ? thumbTopText() : (best ? best.parts[k] : ''))));
+  thumbSetText(parts.join('：'));
+}
+// サムネ文言が初期値のままなら、2段目・3段目におすすめ（最有力）の案を入れる。1段目の言葉が決まるまでは待つ
+function thumbAutoFill(){
+  if(!thumbWordKnown) return;
+  const v=id=>(document.getElementById(id)||{}).value||'';
+  if(!thumbIsDefault(v('autoThumbInput')) || !thumbIsDefault(v('thumbInput'))) return;
+  const set=thumbIdeas(), best=set.ideas.find(x=>x.no===set.best);
+  if(best) thumbSetText([thumbTopText(), best.parts[1], best.parts[2]].join('：'));
+}
+// サムネ案を作り直したとき：前の案をそのまま使っていた段だけ、新しいおすすめに替える（色を付けた・書き直した段は残す）
+function thumbIdeasReplaced(oldText){
+  const old=thumbIdeas(oldText), set=thumbIdeas(), best=set.ideas.find(x=>x.no===set.best), cur=thumbParts();
+  if(best && cur.length===3){
+    const next=cur.map((t,k)=> t && old.ideas.some(x=>x.parts[k]===t) ? (k===0 ? (thumbWordKnown ? thumbTopText() : t) : best.parts[k]) : t);
+    if(next.join('：')!==cur.join('：')) thumbSetText(next.join('：'));
+  }
+  thumbAutoFill(); thumbPickRender();
+}
+function thumbPickRender(){
+  const box=document.getElementById('thumbPick'); if(!box) return;
+  const set=thumbIdeas(), cur=thumbParts();
+  if(!set.ideas.length){ box.innerHTML='<div class="tp-row" style="font-size:11px;color:var(--muted);">サムネ案ができると、ここで段ごとに選べます</div>'; return; }
+  box.innerHTML=[0,1,2].map(row=>`<div class="tp-row"><b>${row+1}段目</b>`+thumbOptions(row, set).map((o,i)=>{
+    if(!o.text) return `<button type="button" class="tp-opt" disabled style="opacity:.5;cursor:default;"><small>${o.no}　当日の終値がまだありません</small></button>`;
+    const on=thumbPlain(o.text)===thumbPlain(cur[row]);
+    return `<button type="button" class="tp-opt${on?' on':''}" aria-pressed="${on}" onclick="thumbPickSet(${row},${i})"><small>${o.no}</small> ${autoEsc(o.text.replace(/[*#%]/g,''))}${o.best?' <small>（おすすめ）</small>':''}</button>`; }).join('')+'</div>').join('');
 }
 
 function apSaveField(id){
@@ -4064,8 +4134,10 @@ function autoAppendFixedHashtags(text){ return ssgAppendFixedHashtags(text, (doc
 // 返り値：締めの問いが見つからなかったときの注意（見つかれば ''）
 function autoApplySnsText(text, blocks){
   const r=ssgSnsFromAnswer(text, blocks, window.MEIGARA_DICT, (document.getElementById('autoFixedHashtags')||{}).value||'');   // assets/ssg-core.js
+  const oldThumb = document.getElementById('autoSnsThumb').value;
   document.getElementById('autoSnsThumb').value = r.thumb;
   document.getElementById('autoSnsX').value = r.x;
+  try{ thumbIdeasReplaced(oldThumb); }catch(e){ console.warn(e); }
   return r.q ? '' : '（締めの問いが見つかりません）';
 }
 // ⑤ Geminiで直接生成（サムネ／X投稿文を別々の欄へ）
@@ -4152,6 +4224,7 @@ async function autoTestGemini(){
 function autoSyncThumb(){
   const t=document.getElementById('autoThumbInput').value;
   apSetValue('thumbInput', t);
+  thumbPickRender();
   debouncedPreview();
   if(typeof renderHThumbPreview==='function') renderHThumbPreview();
 }
@@ -5256,7 +5329,7 @@ autoLoadCustomDict();
 autoInitDict();
 // サムネ1段目の初期値と前日までの値動き（基準日を変えたら取り直す）
 ['autoBaseDate','apBaseDate'].forEach(id=>{ const el=document.getElementById(id); if(el) el.addEventListener('change', ()=>{ thumbLoadMoves(); }); });
-setTimeout(()=>{ thumbLoadMoves(); }, 0);
+setTimeout(()=>{ thumbPickRender(); thumbLoadMoves(); }, 0);
 try{ const k=localStorage.getItem(SSG_PREFIX+'restoreStep'); if(k){ localStorage.removeItem(SSG_PREFIX+'restoreStep'); window.__autoStepK=k; } }catch(e){}   // 「取込」の直後は、出力したときに開いていた工程へ
 // 初期表示は全自動版。リロードのときは開いていたタブと工程（2026-12-12 すみぽん）
 (function(){
