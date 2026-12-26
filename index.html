@@ -5007,7 +5007,7 @@ function ssgSyncBoot(){
 
 const VID_KEY = SSG_PREFIX + 'video';
 const VID_SCRIPT = 'assets/kessan-viz.js';
-const VID_SCRIPT_VER = 'b29d36fd73';   // 部品の版。kessan-visualizer の npm run to-tse がバンドルの中身から書き換える（変わったときだけブラウザが取り直す）
+const VID_SCRIPT_VER = 'e0037f3eed';   // 部品の版。kessan-visualizer の npm run to-tse がバンドルの中身から書き換える（変わったときだけブラウザが取り直す）
 let vidHandle = null;
 function vidStatus(msg){ const el=document.getElementById('vidStatus'); if(el) el.textContent=msg||''; }
 function vidLoadSaved(){ try{ return JSON.parse(localStorage.getItem(VID_KEY)||'null'); }catch(e){ return null; } }
@@ -5223,9 +5223,9 @@ function ntSetRender(){
     return `<div class="auto-row" style="margin-top:4px;align-items:flex-start;"><span style="min-width:9em;font-size:12px;">${label}</span>${inp}</div>`;
   };
   const common=['<div style="font-size:12px;font-weight:bold;margin-top:6px;">共通（東証・米国）</div>',row('common','title','見出し',false,'「｜」で行を分けます'),row('common','sub','説明（見出しの下）'),row('common','cap','QRコードの下の文言'),row('common','url','QRコードのURL'),row('common','script','台本（読み上げ）',true)].join('');
-  const img=`<label style="display:block;font-size:12px;margin-top:8px;"><input type="checkbox" ${ntImgOn()?'checked':''} onchange="ntImgSet(this.checked)"> 画像投稿にも入れる（最後の1枚と投稿文。東証・米国）</label>`;
+  const img=`<label style="display:block;font-size:12px;margin-top:8px;"><input type="checkbox" ${ntImgOn()?'checked':''} onchange="ntImgSet(this.checked)"> 画像投稿にも入れる（最後の1枚と投稿文。東証・米国・週間まとめ）</label>`;
   const own=(m,n)=>[`<div style="font-size:12px;font-weight:bold;margin-top:8px;">${n}だけ（空なら共通）</div>`,row(m,'cap','QRコードの下の文言',false,'空なら共通'),row(m,'url','QRコードのURL',false,'空なら共通'),row(m,'script','台本（読み上げ）',true,'空なら共通')].join('');
-  const note='<p class="set-note" style="font-size:12px;color:var(--muted);margin:4px 0 0;">動画のまとめの次に出します。画像投稿にも、同じ文言の1枚を最後に入れ、投稿文のハッシュタグの前に台本と同じ文を入れます。台本を変えたら、③動画でその場面の音声を作り直してください。</p>';
+  const note='<p class="set-note" style="font-size:12px;color:var(--muted);margin:4px 0 0;">動画のまとめの次に出します。画像投稿（週間まとめも）にも、同じ文言の1枚を最後に入れ、投稿文のハッシュタグの前に台本と同じ文を入れます。台本を変えたら、③動画でその場面の音声を作り直してください。</p>';
   for(const m of ['jp','us']){ const box=document.getElementById('ntSet_'+m); if(!box) continue; if(box.contains(document.activeElement)) continue; box.innerHTML=common+own(m,m==='jp'?'東証':'米国')+img+note; }
 }
 // ---- 画像投稿（④SNS）の最後の「noteのご案内」（2026-12-26 すみぽん「文言は動画と統一」）----
@@ -5609,7 +5609,7 @@ function wkCaption(id, dates, withWeek, ds){
   const c0=WK_CAPTIONS[id]; if(!c0) return '';
   const c={ ...c0, tags:wkStockTags(id, ds, c0.tags) };
   const range=dates.length>1 ? `${wkMd(dates[0])}〜${wkMd(dates[dates.length-1])}` : wkMd(dates[0]);
-  return [`📊【${c.head}】`, '', `${range}の東京株式市場を、日ごとに振り返り。`, ...c.lines, '', '📌 スワイプして日ごとの変化をチェック！', ...(withWeek?['最後の画像では、前週末比の騰落率も確認できます。']:[]), '', withWeek?(id==='sectors'?'※日別の画像は各営業日の騰落率です。最後の画像は前週末比の騰落率で、日別ランキングとは集計期間が異なります。':'※日別の画像は各営業日の大引け時点のデータです。最後の画像は前週末比です。'):'※各画像はその日の大引け時点のデータです（1週間を通した騰落率ではありません）。', '', c.tags].join('\n');
+  return [`📊【${c.head}】`, '', `${range}の東京株式市場を、日ごとに振り返り。`, ...c.lines, '', '📌 スワイプして日ごとの変化をチェック！', ...(withWeek?['日ごとの画像のあとに、前週末比の騰落率も確認できます。']:[]), '', withWeek?(id==='sectors'?'※日別の画像は各営業日の騰落率です。前週末比の画像は、日別ランキングとは集計期間が異なります。':'※日別の画像は各営業日の大引け時点のデータです。前週末比の画像は、前週の最後の営業日の終値と比べた値です。'):'※各画像はその日の大引け時点のデータです（1週間を通した騰落率ではありません）。', '', c.tags].join('\n');
 }
 // ---- TikTok 用のタイトル・説明文（AI は使わない。各日の動画のデータから集計して定型文に差し込む。2026-11-14）----
 // 集計できない項目は文ごと省く。同じ値・同じ回数は全部並べる（1つを単独の首位にしない）
@@ -5723,7 +5723,7 @@ function wkTikTok(id, ds, week){
   const facts=wkFacts(id, ds, week);
   const hasWeek = id==='index' ? !!(week||[]).length : id==='sectors' ? !!(week && week.up) : false;
   const note = id==='sectors' && hasWeek
-    ? '※日別ランキングは各営業日の騰落率、最後のスライドは前週末比の騰落率で、集計期間が異なります。'
+    ? '※日別ランキングは各営業日の騰落率、前週末比のスライドとは、集計期間が異なります。'
     : id==='index' && hasWeek
     ? '※日別の画像は各営業日の大引け時点のデータです。前週末比は、前週の最後の営業日の終値と今週の最後の営業日の終値を比べた値です。'
     : '※各画像はその日の大引け時点のデータです（1週間を通した騰落率ではありません）。';
@@ -5732,7 +5732,7 @@ function wkTikTok(id, ds, week){
     `${range}の東京株式市場（${dates.length}営業日）について、${c.lead}`, '',
     ...(facts.length ? ['📍今週のデータから', ...facts, ''] : []),
     c.ask, '',
-    '📌 スワイプして日ごとの変化をチェック！', ...(hasWeek ? [`📌 最後のスライドでは、${id==='sectors'?'週間騰落率ランキング':'前週末比の騰落率'}も確認できます。`] : []), '',
+    '📌 スワイプして日ごとの変化をチェック！', ...(hasWeek ? [`📌 日ごとのスライドのあとに、${id==='sectors'?'週間騰落率ランキング':'前週末比の騰落率'}も確認できます。`] : []), '',
     note, '',
     wkStockTags(id, ds, c.tags),
   ].join('\n');
@@ -5888,6 +5888,7 @@ async function wkMake(btn){
       const pd=wkPrevWeekEnd(dates[0]);   // 前週の最後の営業日（金曜。休みなら前の営業日）の保存だけを使う
       if(wkServerDays.includes(pd) || (wkLocalData()||{}).date===pd){ pdUsed=pd; try{ prevDay=await wkLoadDay(pd); if(prevDay) prevDay=Object.assign({}, prevDay, { date:pd }); }catch(e){ console.warn('週間まとめ：前週のデータが読めませんでした', pd, e); } }
     }
+    const promo=await ntImgScene(KV, {}, 'jp');   // 場面ごとの画像の最後に「noteのご案内」（日次の画像投稿と同じ1枚。2026-12-26 すみぽん）
     const plan=[]; const specs=[];
     for(const t of KV.tse.weekThemes.filter(t=>ids.includes(t.id))){
       const ds=days.filter(has[t.id]); if(!ds.length) continue;
@@ -5898,7 +5899,7 @@ async function wkMake(btn){
       const withWeek=t.id==='sectors' ? !!week : !!(week && week.length);
       // ファイル名は「種類の番号-何枚目_その週の月曜の日付」（1-1_20261109.png が指数の表紙、1-2 から日別）。種類の番号は場面の並びで固定
       const no=WK_THEMES.findIndex(w=>w.id===t.id)+1, mon=wkMonday(dates[0]).replace(/-/g,'');
-      const names=['表紙'].concat(ds.map(x=>x.date), withWeek?['週間']:[]).map((_,i)=>`${no}-${i+1}_${mon}.png`);
+      const names=['表紙'].concat(ds.map(x=>x.date), withWeek?['週間']:[], promo?['note']:[]).map((_,i)=>`${no}-${i+1}_${mon}.png`);
       plan.push({ id:t.id, title:t.title, dates:ds.map(x=>x.date), names, from:specs.length, week, ds });
       // 比べた前週の日（全部の指数で同じ日のときだけ表紙に出す）
       const bd=!withWeek ? null : t.id==='sectors' ? week.baseDate : (week.map(r=>r.baseDate).find(Boolean)||null);
@@ -5907,12 +5908,14 @@ async function wkMake(btn){
       for(const x of ds) specs.push({ kind:'scene', scene:t.id, data:x });
       if(withWeek && t.id==='index') specs.push({ kind:'weekindex', dates:ds.map(x=>x.date), rows:week, baseDate:sameBd?bd:null });
       if(withWeek && t.id==='sectors') specs.push({ kind:'weeksector', dates:ds.map(x=>x.date), up:week.up, down:week.down, baseDate:bd });
+      if(promo) specs.push(promo.spec);
     }
     if(!specs.length){ wkStatus('選んだ場面のデータがありません','error'); return; }
     const blobs=await KV.tse.stills(specs, { onProgress:(n, all)=>wkStatus(`画像を作っています… ${n}/${all}`) });
     wkClearOut();
+    const capAdd=t=>promo?ntImgCaption(t,'jp'):t;
     // 画像と投稿文の数値は同じ集計（p.week）から出す。投稿文の英数字・空白は半角に（ssgHalfWidth。2026-12-14）
-    wkOut={ week:wkMonday(dates[0]), last:dates[dates.length-1], themes:plan.map(p=>({ id:p.id, title:p.title, caption:ssgHalfWidth(wkCaption(p.id, p.dates, p.id==='sectors' ? !!p.week : !!(p.week&&p.week.length), p.ds)), tiktok:(tt=>({ title:ssgHalfWidth(tt.title), body:ssgHalfWidth(tt.body) }))(wkTikTok(p.id, p.ds, p.week)), files:p.names.map((name,i)=>{ const blob=blobs[p.from+i]; return { name, blob, url:URL.createObjectURL(blob) }; }) })) };
+    wkOut={ week:wkMonday(dates[0]), last:dates[dates.length-1], themes:plan.map(p=>({ id:p.id, title:p.title, caption:capAdd(ssgHalfWidth(wkCaption(p.id, p.dates, p.id==='sectors' ? !!p.week : !!(p.week&&p.week.length), p.ds))), tiktok:(tt=>({ title:ssgHalfWidth(tt.title), body:capAdd(ssgHalfWidth(tt.body)) }))(wkTikTok(p.id, p.ds, p.week)), files:p.names.map((name,i)=>{ const blob=blobs[p.from+i]; return { name, blob, url:URL.createObjectURL(blob) }; }) })) };
     wkRenderResult();
     const bad=Object.keys(wkBad).filter(d=>skipped.includes(d) || d===pdUsed);
     wkStatus(`✅ ${specs.length}枚できました`+(skipped.length?`（動画のデータが無い日：${skipped.map(wkMd).join('・')}）`:'')
