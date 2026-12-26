@@ -1366,6 +1366,7 @@ async function usImgMake(btn){
     const key = typeof snsImgRatio === 'function' ? snsImgRatio() : '34', sz = VTHUMB_SIZES[key];   // 4:5（初期値）か 3:4。東証版の画像投稿と同じ選択
     const scenes = usImgScenes(KV, saved, data, sz.h);
     if(!scenes.length){ usImgStatus('画像にできる場面がありません', 'error'); return; }
+    const promo = await ntImgScene(KV, saved, 'us'); if(promo) scenes.push(promo);   // 最後の「noteのご案内」（index.html）
     usImgStatus('サムネを作っています…');
     const run = typeof vidQueue === 'function' ? vidQueue : (fn => fn());
     const thumb = await run(() => usImgThumb(data.date, key));   // renderTarget を動画のサムネ作りと同時に使わない
@@ -1376,7 +1377,7 @@ async function usImgMake(btn){
     const ymd = data.date.replace(/-/g, ''), md = data.date.split('-').map(Number);
     usImgOut = { date: data.date,
       files: list.map((x, i) => ({ title: x.title, name: `usmarket_${ymd}_${String(i + 1).padStart(2, '0')}.png`, blob: x.blob, url: URL.createObjectURL(x.blob) })),
-      caption: usImgCaption(data, saved, scenes.map(s => s.id)),
+      caption: promo ? ntImgCaption(usImgCaption(data, saved, scenes.map(s => s.id)), 'us') : usImgCaption(data, saved, scenes.map(s => s.id)),
       ttTitle: `米国マーケット振り返り｜${data.headline ? data.headline + `（${md[1]}/${md[2]}）` : `${md[1]}/${md[2]}`}` };
     usImgRender();
     usImgStatus(`✅ ${list.length}枚できました（${key === '34' ? '3:4' : '4:5'}）` + (thumb ? '' : '（縦サムネの文言が空なので、サムネは入れていません）'), thumb ? 'ok' : '');

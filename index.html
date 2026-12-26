@@ -5007,7 +5007,7 @@ function ssgSyncBoot(){
 
 const VID_KEY = SSG_PREFIX + 'video';
 const VID_SCRIPT = 'assets/kessan-viz.js';
-const VID_SCRIPT_VER = 'a65a911071';   // 部品の版。kessan-visualizer の npm run to-tse がバンドルの中身から書き換える（変わったときだけブラウザが取り直す）
+const VID_SCRIPT_VER = 'b29d36fd73';   // 部品の版。kessan-visualizer の npm run to-tse がバンドルの中身から書き換える（変わったときだけブラウザが取り直す）
 let vidHandle = null;
 function vidStatus(msg){ const el=document.getElementById('vidStatus'); if(el) el.textContent=msg||''; }
 function vidLoadSaved(){ try{ return JSON.parse(localStorage.getItem(VID_KEY)||'null'); }catch(e){ return null; } }
@@ -5223,9 +5223,27 @@ function ntSetRender(){
     return `<div class="auto-row" style="margin-top:4px;align-items:flex-start;"><span style="min-width:9em;font-size:12px;">${label}</span>${inp}</div>`;
   };
   const common=['<div style="font-size:12px;font-weight:bold;margin-top:6px;">共通（東証・米国）</div>',row('common','title','見出し',false,'「｜」で行を分けます'),row('common','sub','説明（見出しの下）'),row('common','cap','QRコードの下の文言'),row('common','url','QRコードのURL'),row('common','script','台本（読み上げ）',true)].join('');
+  const img=`<label style="display:block;font-size:12px;margin-top:8px;"><input type="checkbox" ${ntImgOn()?'checked':''} onchange="ntImgSet(this.checked)"> 画像投稿にも入れる（最後の1枚と投稿文。東証・米国）</label>`;
   const own=(m,n)=>[`<div style="font-size:12px;font-weight:bold;margin-top:8px;">${n}だけ（空なら共通）</div>`,row(m,'cap','QRコードの下の文言',false,'空なら共通'),row(m,'url','QRコードのURL',false,'空なら共通'),row(m,'script','台本（読み上げ）',true,'空なら共通')].join('');
-  const note='<p class="set-note" style="font-size:12px;color:var(--muted);margin:4px 0 0;">動画のまとめの次に出します（画像投稿には入れません）。台本を変えたら、③動画でその場面の音声を作り直してください。</p>';
-  for(const m of ['jp','us']){ const box=document.getElementById('ntSet_'+m); if(!box) continue; if(box.contains(document.activeElement)) continue; box.innerHTML=common+own(m,m==='jp'?'東証':'米国')+note; }
+  const note='<p class="set-note" style="font-size:12px;color:var(--muted);margin:4px 0 0;">動画のまとめの次に出します。画像投稿にも、同じ文言の1枚を最後に入れ、投稿文のハッシュタグの前に台本と同じ文を入れます。台本を変えたら、③動画でその場面の音声を作り直してください。</p>';
+  for(const m of ['jp','us']){ const box=document.getElementById('ntSet_'+m); if(!box) continue; if(box.contains(document.activeElement)) continue; box.innerHTML=common+own(m,m==='jp'?'東証':'米国')+img+note; }
+}
+// ---- 画像投稿（④SNS）の最後の「noteのご案内」（2026-12-26 すみぽん「文言は動画と統一」）----
+function ntImgOn(){ return ntStore().imgOff!==true; }
+function ntImgSet(on){ const o=ntStore(); o.imgOff=!on; try{ localStorage.setItem(NT_KEY, JSON.stringify(o)); }catch(e){} ntSetRender(); }
+// 最後の1枚（動画と同じ文言・QR）。切のとき・動画の設定で外したときは null
+async function ntImgScene(KV, saved, market){
+  if(!ntImgOn()) return null;
+  const st=KV.tse.ensureSettings(saved.settings||null, market==='us'?'us':undefined);
+  if((st.scenes||[]).some(s=>s.id==='note' && s.enabled===false)) return null;
+  const nt=ntConf(market), qr=await ntQr(nt.url);
+  if(!qr) throw new Error('noteの案内のQRコードを作れませんでした（URLと通信を確かめて、もう一度押してください）');
+  return { id:'note', title:'noteのご案内', spec:{ kind:'note', text:{ title:nt.title, sub:nt.sub, caption:nt.caption, qr }, script:nt.script } };
+}
+// 投稿文に、案内の台本と同じ文を入れる（最後の行がハッシュタグなら、その前）
+function ntImgCaption(caption, market){
+  const L=String(caption||'').trimEnd().split('\n'), tags=(L[L.length-1]||'').trim().startsWith('#')?L.pop():'';
+  return [L.join('\n').trimEnd(), '📖 '+ntConf(market).script, tags].filter(Boolean).join('\n\n');
 }
 let ntSetTimer=null;
 function ntSetSave(el){
@@ -6126,17 +6144,19 @@ async function snsImgMake(btn){
     const KV=await vidLoadLib();
     const scenes=snsImgScenes(KV, saved);
     if(!scenes.length){ snsImgStatus('画像にできる場面がありません','error'); return; }
+    const promo=await ntImgScene(KV, saved, 'jp'); if(promo) scenes.push(promo);
     const data=Object.assign({}, saved.data, { news_image:newsImgUrl||null, thumbnail:null, thumbnail_portrait:null });
     snsImgStatus('サムネを作っています…');
     const key=snsImgRatio(), sz=VTHUMB_SIZES[key];   // 4:5（初期値）か 3:4
     const thumb=await vidQueue(()=>snsImgThumb(data.date, key));   // renderTarget を動画のサムネ作りと同時に使わない
-    const blobs=await KV.tse.stills(scenes.map(s=>({ kind:'scene', scene:s.id, data })), { width:sz.w, height:sz.h, onProgress:(n, all)=>snsImgStatus(`画像を作っています… ${n}/${all}`) });
+    const blobs=await KV.tse.stills(scenes.map(s=>s.spec||({ kind:'scene', scene:s.id, data })), { width:sz.w, height:sz.h, onProgress:(n, all)=>snsImgStatus(`画像を作っています… ${n}/${all}`) });
     if(thumb){ scenes.unshift({ id:'thumbnail', title:'サムネ' }); blobs.unshift(thumb); }
+    const cap=snsImgScriptCaption(data, saved, snsImgCaption(data, scenes.map(s=>s.id)));   // 台本が無いときは今までの定型文
     if(snsImgOut) snsImgOut.files.forEach(f=>URL.revokeObjectURL(f.url));
     const ymd=data.date.replace(/-/g,'');
     snsImgOut={ date:data.date,
       files:scenes.map((s,i)=>({ scene:s.id, title:s.title, name:`tsemarket_${ymd}_${String(i+1).padStart(2,'0')}.png`, blob:blobs[i], url:URL.createObjectURL(blobs[i]) })),
-      caption:snsImgScriptCaption(data, saved, snsImgCaption(data, scenes.map(s=>s.id))),   // 台本が無いときは今までの定型文
+      caption:promo?ntImgCaption(cap,'jp'):cap,
       ttTitle:`東証マーケット振り返り｜${data.headline?data.headline+'（'+wkMdShort(data.date)+'）':wkMd(data.date)}` };
     snsImgRender();
     snsImgStatus(`✅ ${scenes.length}枚できました（${wkMd(data.date)}・${key==='34'?'3:4':'4:5'}）`+(thumb?'':'（サムネ文言が空なので、サムネは入れていません）'), thumb?'ok':'');
