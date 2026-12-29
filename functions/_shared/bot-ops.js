@@ -393,7 +393,7 @@ export async function press(ctx, req) {
         if (!report) throw new Stop(409, "② のレポート欄が空です（先に「📋 ChatGPT分析プロンプト」→「📋 貼付（ファクトチェックのレポート）」）");
         prompt = core.ssgCkPrompt(promptVars(date, ls), report);
       } else {
-        const report = group === "script" ? scriptFull() : core.ssgManualRestReport(val("autoSnsThumb"), val("autoSnsX"), val("autoSlideText"));
+        const report = group === "script" ? core.ssgScriptJoin(ls[PREFIX + "autoScriptOut"], ls[PREFIX + "autoScriptOut2"]) : core.ssgManualRestReport(val("autoSnsThumb"), val("autoSnsX"), val("autoSlideText"));
         if (group === "script" ? !report : !(val("autoSnsThumb") || val("autoSnsX") || val("autoSlideText"))) throw new Stop(409, `先に ${GROUPS[group]} の回答を「${PASTE_OF[group]}」で書き戻してください`);
         if (!lastOf(flow, group, [PASTE_OF[group]])) throw new Stop(409, `先に ${GROUPS[group]} の回答を「${PASTE_OF[group]}」で書き戻してください`);
         prompt = core.ssgManualCkPrompt(await manualBase(group), String(report).trim());

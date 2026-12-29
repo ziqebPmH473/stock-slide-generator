@@ -3215,7 +3215,8 @@ function autoManualCopy(k, btn){
 // ✅ CK に入れる「レポート」＝いま欄に入っている内容（貼付後に手で直していれば、その内容）
 function autoManualReport(k){
   const v=id=>((document.getElementById(id)||{}).value||'').trim();
-  if(k==='script') return autoScriptFull();
+  // 全自動版は区切りの行（[指数] など）を残す。外すと 🔧 修正の回答からも消え、直した台本が動画の場面に入らない（2026-12-29）
+  if(k==='script') return autoIsFull() ? autoScriptFullRaw() : autoScriptFull();
   if(k==='rest') return ssgManualRestReport(v('autoSnsThumb'), v('autoSnsX'), v('autoSlideText'));
   return '';
 }
@@ -3233,6 +3234,8 @@ function autoManualVerify(k, btn){ autoClip(AP_VERIFY_PROMPT, btn); }
 function autoManualFix(k, btn){ autoClip(AP_FIX_PROMPT, btn); }
 function autoManualApply(k, text, blocks){
   if(k==='script'){
+    // 全自動版で区切りの行が1つも無い台本は、動画の場面に分けられないので入れない（いまの台本はそのまま。2026-12-29）
+    if(autoIsFull() && !Object.keys(autoScriptSections(text)).length) throw new Error('台本に [オープニング]・[指数] などの区切りの行がないため、反映していません。ChatGPT に「台本の各部分の前に '+AUTO_SCRIPT_TAGS.map(t=>'['+t+']').join(' ')+' のうち当てはまる区切りを1行で入れて、全文をコードブロックで出力して」と頼み、その回答を 📥 貼付してください');
     const e1=document.getElementById('autoScriptOut'), e2=document.getElementById('autoScriptOut2');
     if(e1) e1.value=autoNoNumComma(autoStripBlankLines(text)); if(e2) e2.value='';
     autoResplitScript(); updateScriptStats();
