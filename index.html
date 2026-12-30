@@ -1195,7 +1195,7 @@ Appier G|4180|818|+96|+13.30%
         <button class="btn-sm" data-btn="🔤 読み替え（台本）" onclick="autoApplyReadings(this)">🔤 台本に当てる</button>
         <span id="autoReadingsStatus" style="font-size:12px;color:var(--muted)"></span></div>
       <textarea id="autoReadings" placeholder="1行に1つ。例：&#10;Sansan → サンサン&#10;SUMCO → 「 サムコ 」" style="min-height:70px;font-size:12px;"></textarea>
-      <div style="font-size:12px;color:var(--muted);margin-top:3px;">読み間違えそうな銘柄名などを、台本（音声①・②と場面ごとの台本）の中でまとめて置き換えます。英字は大文字・小文字を区別しません。表は日をまたいで残ります。</div>
+      <div style="font-size:12px;color:var(--muted);margin-top:3px;">読み間違えそうな銘柄名などを、台本（音声①・②と場面ごとの台本）の中でまとめて置き換えます。英字は大文字・小文字を区別しません。<br>間に0が挟まる1万以上の数は、表に書かなくても漢数字にします（61060円 → 六万千六十円）。画像投稿の投稿文では、どちらも元に戻します。<br>表は日付と関係なくサーバーに保存し、同じアカウントのどの端末でも同じ表になります。<span id="autoReadingsSync"></span></div>
     </div>
     <!-- 台本の生成状況（③音声生成の欄は全自動版では出ないので、ここに写す。使ったモデル・降格もわかる） -->
     <div id="vidScriptModelRow" style="font-size:11px;color:var(--muted);margin-top:4px;display:none;">台本：<span id="vidScriptModel"></span></div>
@@ -1742,6 +1742,7 @@ function apSaveField(id){
   if (!el) return;
   localStorage.setItem(SSG_PREFIX + id, el.value);
   if(typeof ssgSyncKick==='function') ssgSyncKick();   // 保存を始めている日なら、少し置いてサーバーにも送る
+  if(id==='autoReadings' && typeof ssgReadingsKick==='function') ssgReadingsKick();   // 読み替えの表は、日付と関係なく別に送る
 }
 function apLoadAll(){
   for (const id of AP_STORAGE_IDS.concat(AP_SETTING_IDS)){
@@ -3694,7 +3695,7 @@ function autoApplyReadings(btn){
   const rules=(document.getElementById('autoReadings')||{}).value||'';
   const e1=document.getElementById('autoScriptOut'), e2=document.getElementById('autoScriptOut2');
   const r=ssgReadingsApplyAll({ a:e1?e1.value:'', b:e2?e2.value:'', video:vidLoadSaved(), rules });   // assets/ssg-core.js
-  if(!r.changes.length){ st.textContent=r.bad.length?'❌ 読めない行があります：'+r.bad.join('／'):'表が空です'; return; }
+  if(!r.changes.length){ st.textContent=r.bad.length?'❌ 読めない行があります：'+r.bad.join('／'):'表が空で、直す数字もありませんでした'; return; }
   // 読み替える前の台本を控える（④SNS の画像投稿の投稿文は、読み替える前の文で作る。2026-12-14）。
   // 控えのあとの文がいまの文と同じ（＝続けて読み替えた）ときは、いちばん前の控えを残す
   const before=autoScriptFullRaw(), prevOrig=snsImgScriptOrig();
@@ -4059,7 +4060,7 @@ async function autoGenerateTts(btn, only){
       const prog = redo!=null ? `音声${only===1?'②':'①'}だけ作り直し中…` : parts.length>1 ? `音声生成中… ${i+1}/${parts.length}` : '音声生成中…';
       st.textContent = prog; if(st4) st4.textContent = prog;
       autoStatus(parts.length>1 ? `音声を生成中…（${i+1}/${parts.length}分割）` : '音声を生成中…（一括）');
-      const res=await fetch('/api/tts',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ text:ssgTtsText(parts[i]), voice, model })});
+      const res=await fetch('/api/tts',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ text:parts[i], voice, model })});
       const data=await res.json();
       if(!data.ok) throw new Error(data.error||'不明なエラー');
       b64s.push(data.audioBase64); sec+=(data.seconds||0);
@@ -4795,6 +4796,43 @@ async function ssgSyncCheckRemote(boot){
   }catch(e){ ssgSyncStatus('☁ 読み込めませんでした：'+e.message, 'error'); }
   finally{ ssgSyncBusy=false; if(boot) ssgSyncReady=true; ssgLoadingHide(); }
 }
+// ---- 台本の読み替えの表：日付と関係なく、アカウントごとに1つサーバーに置く（2026-12-30 すみぽん「昨日・一昨日に登録したものが残っていない」）----
+// 前は端末ごとの表で、サーバーには日ごとの作業の一部として入るだけだった。自分の保存を別の端末で開いても、表はその端末の古いもののままになり、登録が消えたように見えた。
+// 前に合わせたときの表（ssgReadingsBase。ssg_ で始めない＝日ごとの保存・置き換えに入れない）と比べて、足した・直した・消した行だけを両方に入れる
+let ssgReadingsTimer=null, ssgReadingsBusy=false;
+function ssgReadingsKick(){ clearTimeout(ssgReadingsTimer); ssgReadingsTimer=setTimeout(ssgReadingsPull, 1500); }
+async function ssgReadingsPull(){
+  if(SSG_NOSYNC || ssgSyncOff || ssgApplying) return;
+  if(ssgReadingsBusy){ ssgReadingsKick(); return; }
+  const KEY='ssgReadingsBase', LS=SSG_PREFIX+'autoReadings', el=document.getElementById('autoReadings'), say=t=>{ const s=document.getElementById('autoReadingsSync'); if(s) s.textContent=t; };
+  ssgReadingsBusy=true;
+  try{
+    for(let i=0;i<3;i++){
+      const d=await ssgSyncApi('readings=1'); if(!d.ok) throw new Error(d.error||`HTTP ${d.status}`);
+      let b=null; try{ b=JSON.parse(localStorage.getItem(KEY)||'null'); }catch(e){}
+      const base=b && b.owner===d.owner && typeof b.text==='string' ? b.text : null;   // 別のアカウントで合わせたものは使わない
+      const local=el ? el.value : (localStorage.getItem(LS)||'');
+      const m=ssgReadingsSync(base, local, d.text);
+      if(!m.serverSame || (!d.rev && m.text)){
+        const p=await ssgSyncApi('readings=1', { method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ text:m.text, baseRev:d.rev }) });
+        if(p.conflict) continue;   // 別の端末が先に送った：読み直して合わせる
+        if(!p.ok) throw new Error(p.error||`HTTP ${p.status}`);
+      }
+      if(ssgApplying) return;
+      if((el ? el.value : (localStorage.getItem(LS)||''))!==local){
+        ssgReadingsKick();   // 送っているあいだに書き足された：欄は触らず、もう一度合わせる
+        if(m.localSame) localStorage.setItem(KEY, JSON.stringify({ owner:d.owner, text:m.text }));
+        return;
+      }
+      if(!m.localSame){ if(el) el.value=m.text; localStorage.setItem(LS, m.text); }
+      localStorage.setItem(KEY, JSON.stringify({ owner:d.owner, text:m.text }));
+      say(`　☁ サーバーに保存済み（${m.count}件）`);
+      return;
+    }
+    throw new Error('別の端末の保存と重なりました');
+  }catch(e){ say('　⚠ サーバーの表と合わせられませんでした（この端末には残っています）：'+e.message); }
+  finally{ ssgReadingsBusy=false; }
+}
 // ⚙設定の一覧（直近10日。開くとその日の作業に置き換える）
 // 知らせ（読み込むかは人が決める）。2026-12-15 すみぽん「米国版や週間まとめを触りたいのに、東証版の読み込みが出るのがうっとうしい」：
 // 画面の上に浮かせず、その作業のタブの中（いちばん上。スクロールしても上に残る）に出す。ほかのタブを開いているあいだは見えず、
@@ -5000,11 +5038,11 @@ const SSG_NOSYNC = (()=>{ try{ return new URLSearchParams(location.search).has('
 function ssgSyncBoot(){
   ssgDayShown=ssgBizDay(); ssgBaseShown=ssgBaseValue();   // 基準日を変えたときに、変える前の日として使う
   if(SSG_NOSYNC){ ssgSyncOff='止めています（URL の ?nosync）'; ssgSyncStatus('☁ テスト用（URL の ?nosync）：サーバー保存を止めています。この画面の作業は、テスト用の保存場所だけに残ります（ふだんの画面・サーバーには反映しません）', 'error'); return; }
-  ssgSyncCheckRemote(true);
+  ssgSyncCheckRemote(true).then(()=>ssgReadingsPull());   // 読み替えの表も合わせる
   setInterval(()=>{ if(document.visibilityState==='visible') ssgSyncTick(); }, 20000);   // 動画の部品が IndexedDB に置く音声などは、ここで拾う
   document.addEventListener('visibilitychange', ()=>{
     if(document.visibilityState==='hidden') ssgSyncTick();
-    else if(ssgSyncReady && !ssgSyncOff && !ssgExportingNow()) ssgSyncCheckRemote(false);   // 書き出しの最中は読みにいかない（保存は続ける。2026-12-14）
+    else if(ssgSyncReady && !ssgSyncOff && !ssgExportingNow()) ssgSyncCheckRemote(false).then(()=>ssgReadingsPull());   // 書き出しの最中は読みにいかない（保存は続ける。2026-12-14）
   });
 }
 
@@ -5301,7 +5339,7 @@ async function vidMountNow(force){
     data, settings:await ntApplyTse(saved.settings||null,'jp'), namespace:data.date,
     controlsEl:document.getElementById('vidControls'),
     onShowScene:()=>{ autoStep('n'); document.getElementById('vidPreview').scrollIntoView(); },   // プレビューは ④SNS にある
-    tts:(t)=>{ vidCallRecord(t); return KV.tse.fetchTts('/api/tts', voice(), model())(ssgTtsText(t)); },   // 送る文だけ、読み間違える数を漢数字に（assets/ssg-core.js）。   // どの場面が同じ1本か覚える（✂ を1本ずつ入れるため）
+    tts:(t)=>{ vidCallRecord(t); return KV.tse.fetchTts('/api/tts', voice(), model())(t); },   // どの場面が同じ1本か覚える（✂ を1本ずつ入れるため）
     audioStore:vidAudioStore(`tse/${data.date}`),   // ✂ 頭・尻の雑音：保存してある音声に、読むときに入れる（毎回新しく渡して読み直させる）
     // ③で作った読み上げ（台本が同じなら、TTS を呼ばずにこれを場面ごとに切り分ける）
     plainScript:(t)=>snsImgUnletter(snsImgUnread(t), saved.data),   // 読み替えを戻した台本で、寄与度・業種別の上昇・下落のどちらを先に話すかを見る（部品の order.ts）
@@ -6061,7 +6099,7 @@ function snsImgUnread(text){
   const { rules } = ssgParseReadings((document.getElementById('autoReadings')||{}).value||'');
   const esc=x=>x.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
   const list=rules.map(r=>({ to:r.to.trim(), from:r.from })).filter(r=>r.to).sort((a,b)=>b.to.length-a.to.length);
-  let t=String(text||'');
+  let t=ssgKanjiToNum(text);   // 「台本に当てる」で漢数字にした数（六万千六十 → 61060。assets/ssg-core.js）
   for(const r of list) t=t.replace(new RegExp('[ 　]?'+esc(r.to)+'[ 　]?','g'), r.from);
   return t;
 }

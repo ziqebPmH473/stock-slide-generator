@@ -591,7 +591,8 @@ const US_READINGS = [
   [/ラッセル\s*(?:2,?000|２[,，]?０００)/g, 'ラッセルにせん'],
   [/[VＶ][IＩ][XＸ]/g, 'ビックス'],
 ];
-function usReading(text){ let t = String(text || ''); for(const [re, to] of US_READINGS) t = t.replace(re, to); return t; }
+// 読み間違える数（61060 など）も、ここで漢数字にする（2026-12-30。前は読み上げに送るときに裏で直していた。assets/ssg-core.js）
+function usReading(text){ let t = String(text || ''); for(const [re, to] of US_READINGS) t = t.replace(re, to); return C.ssgNumToKanji(t); }
 function usNarration(){
   const sec = usScriptSections(), out = {};
   for(const [id, tag] of Object.entries(US_NAR_MAP)){ const v = sec[tag]; if(v) out[id] = { text: usReading(v), seconds: null, src: v }; }
@@ -773,7 +774,7 @@ function usVidNext(prev, builtAt){
     const p0 = prevNar[id]; if(!p0) continue;
     if(String(p0.src || '').trim() !== String(v.src || '').trim()) continue;
     // 前の文が元の台本のまま（手で直していない）で、読みがなに置き換える言葉があるときは、読みがなにした文に入れ替える（音声は作り直しが要る）
-    const stale = String(p0.text || '').trim() === String(v.src || '').trim() && v.text !== v.src;
+    const stale = usReading(p0.text).trim() === String(v.text || '').trim();
     narration[id] = { text: stale ? v.text : p0.text, seconds: p0.seconds ?? null, src: v.src };
   }
   const settings = Object.assign({}, prev.settings || {}, { narration });

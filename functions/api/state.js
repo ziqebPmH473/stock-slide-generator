@@ -23,6 +23,8 @@
  * GET に from=<アカウント>（分ける前の共有は from=_shared）を付けると、ほかの保存を読める（読むだけ）。
  *   GET  /api/state?owners=1         … 保存のあるアカウントごとの日の一覧（自分が先頭、共有が最後）
  *
+ *   GET・PUT /api/state?readings=1    … 台本の読み替えの表（アカウントごとに1つ。日付と関係なく readings.json に置き、古い日を消しても残る。2026-12-30）
+ *
  * 1日＝目録1つ（m/<日付>.json）＋中身いくつか（p/<日付>/<名前>）。画面側（index.html の ssgSync〜）が、
  * 変わった中身だけを置いてから目録を置く。
  * R2 が紐づいていない（env.STATE が無い）ときは 503 を返し、画面側はブラウザ保存だけで動く。
@@ -30,6 +32,7 @@
  */
 
 import { pick, owners } from '../_shared/store.js';
+import core from '../../assets/ssg-core.js';
 
 const PROD_HOST = 'ssg-9506afd114d7.pages.dev';
 const KEEP_DAYS = 10;  // 残す日数（保存はプロンプトをコピーした日だけできるので、だいたい直近10営業日）
@@ -192,6 +195,22 @@ export async function putManifest(bucket, date, body) {
   return { body: { ok: true, rev: manifest.rev, updatedAt: now }, status: 200 };
 }
 
+// 読み替えの表。まだ置いていないアカウントには、残っている日ごとの保存に入っている表を、古い日から順に足し合わせて返す（rev 0）
+const READINGS_KEY = 'readings.json';
+const MAX_READINGS = 200000;
+async function readReadings(bucket) {
+  const o = await bucket.get(READINGS_KEY);
+  if (o) { const d = await o.json(); return { rev: Number(d.rev) || 0, text: String(d.text || '') }; }
+  let text = '';
+  for (const d of (await days(bucket)).reverse()) {
+    const mo = await bucket.get(`m/${d.date}.json`); if (!mo) continue;
+    const lo = await bucket.get(`p/${d.date}/${(await mo.json()).ls}`); if (!lo) continue;
+    const t = JSON.parse(await lo.text()).ssg_autoReadings;
+    if (typeof t === 'string' && t.trim()) text = core.ssgMergeReadings(text, t);
+  }
+  return { rev: 0, text };
+}
+
 export async function onRequestGet(context) {
   const g = guard(context); if (g) return g;
   const sc = pick(context, false); if (sc.error) return json({ ok: false, error: sc.error }, 403);
@@ -201,6 +220,7 @@ export async function onRequestGet(context) {
   const part = url.searchParams.get('part');
   try {
     if (url.searchParams.get('owners')) return json({ ok: true, me: sc.me, owners: await owners(context.env.STATE, sc.me, days) });
+    if (url.searchParams.get('readings')) return json(Object.assign({ ok: true, owner: sc.owner }, await readReadings(bucket)));
     if (!date) return json({ ok: true, days: await days(bucket), keep: KEEP_DAYS, owner: sc.owner, me: sc.me });
     if (!DATE_RE.test(date)) return json({ ok: false, error: '日付の形が違います' }, 400);
     if (url.searchParams.get('history')) {
@@ -234,6 +254,17 @@ export async function onRequestPut(context) {
   const url = new URL(context.request.url);
   const date = url.searchParams.get('date');
   const part = url.searchParams.get('part');
+  if (url.searchParams.get('readings')) {
+    try {
+      const b = await context.request.json().catch(() => null);
+      if (!b || typeof b.text !== 'string' || b.text.length > MAX_READINGS) return json({ ok: false, error: '読み替えの表の形が違います' }, 400);
+      const o = await bucket.get(READINGS_KEY);
+      const have = o ? Number((await o.json()).rev) || 0 : 0;
+      if (have !== (Number(b.baseRev) || 0)) return json({ ok: false, conflict: true, rev: have }, 409);
+      await bucket.put(READINGS_KEY, JSON.stringify({ rev: have + 1, updatedAt: new Date().toISOString(), text: b.text }), { httpMetadata: { contentType: 'application/json' } });
+      return json({ ok: true, rev: have + 1 });
+    } catch (e) { return json({ ok: false, error: String(e && e.message ? e.message : e) }, 500); }
+  }
   if (!date || !DATE_RE.test(date)) return json({ ok: false, error: '日付の形が違います' }, 400);
   try {
     if (url.searchParams.get('restore')) {

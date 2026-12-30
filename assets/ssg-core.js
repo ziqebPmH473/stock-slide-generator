@@ -495,24 +495,41 @@ function ssgManualCkPrompt(base, report){
 function ssgManualRestReport(thumb, x, slide){ const M=AUTO_MANUAL_REST_MARKS; return `${M[0]}\n${thumb}\n===\n${x}\n${M[1]}\n${slide}`; }
 // 台本の返答 → 欄（音声①・音声②）。中央付近の改行で2つに分ける（画面の 📥 貼付（①台本）と同じ）
 function ssgScriptFromAnswer(text){ return autoSplitAtMiddleNewline(autoNoNumComma(autoStripBlankLines(text))); }
-// 読み上げ（/api/tts）に送る文だけの直し（2026-12-23 すみぽん「60196円・6万196円が 61196 と読まれる」）
-// 千の位が 0 の「万」の数（60196、6万196、6万0050。万より下が 1〜999）を漢数字にする（六万百九十六）。ほかの数字はそのまま。
-// 送る直前にだけ通す。台本・動画の設定・投稿文・文字起こしとの照らし合わせには、変える前の文を使う（この結果をどこにも保存しない）
+// 読み間違える数を漢数字にする（2026-12-23 すみぽん「60196円・6万196円が 61196 と読まれる」、2026-12-30「61,060円も」）
+// 1万以上で、間に 0 が挟まる数（60196、6万196、61060。最後に続く 0 だけの 61600 は対象外）を漢数字にする（六万百九十六、六万千六十）。ほかの数字はそのまま。
+// 送る直前に裏で直すのはやめた（2026-12-30 すみぽん「目に見えないと何が原因かわからない。台本の置き換えに」）。
+// 東証版は「🔤 台本に当てる」（ssgReadingsApplyAll）、米国版は場面ごとの台本を作るとき（us-core.js の usReading）に置き換える。投稿文は ssgKanjiToNum で数字に戻す
 function ssgKanjiNum(v){
   const D='〇一二三四五六七八九', U=['','万','億','兆'];
   const four=(n,top)=>[[1000,'千'],[100,'百'],[10,'十'],[1,'']].map(([k,u])=>{ const d=Math.floor(n/k)%10; return !d ? '' : (d===1 && u && !(u==='千' && top) ? '' : D[d])+u; }).join('');   // 万より上は「一千万」
   let out=''; for(let i=0;v>0;i++,v=Math.floor(v/10000)){ const g=v%10000; if(g) out=four(g,i>0)+U[i]+out; }
   return out||D[0];
 }
-function ssgTtsText(text){
+function ssgNumToKanji(text, onHit){   // onHit(元の数, 漢数字)
   const h=x=>x.replace(/[０-９]/g, c=>String.fromCharCode(c.charCodeAt(0)-0xFEE0)).replace(/[,，]/g,'');
   const N='[0-9０-９]', dec=f=>f ? '点'+[...h(f.slice(1))].map(c=>'〇一二三四五六七八九'[c]).join('') : '';
   // 前後が英数字・小数点などのもの（コードなど）と、後ろに 万・億・兆 が続くものは触らない。小数（60196.25）は小数の分も一緒に漢数字にする
   const re=new RegExp(`(?<![A-Za-z0-9０-９.．,，_\\-])(?:(${N}{1,4})億)?(?:(${N}{1,4})万(${N}{1,4})|(${N}{1,3}(?:[,，]${N}{3})+|${N}{5,12}))([.．]${N}+)?(?![0-9０-９A-Za-z万億兆_\\-]|[.．,，]${N})`,'g');
   return String(text||'').replace(re, (all,oku,man,low,plain,frac)=>{
     if(oku && plain) return all;
-    const v=plain ? +h(plain) : +h(oku||'0')*1e8 + +h(man)*1e4 + +h(low), r=v%10000;
-    return v>=10000 && r>0 && r<1000 ? ssgKanjiNum(v)+dec(frac) : all;
+    const v=plain ? +h(plain) : +h(oku||'0')*1e8 + +h(man)*1e4 + +h(low);
+    if(!ssgNumHasGap(v)) return all;
+    const to=ssgKanjiNum(v)+dec(frac); if(onHit) onHit(all, to); return to;
+  });
+}
+const ssgNumHasGap = v => v>=10000 && /[1-9]0+[1-9]/.test(String(v));
+// ssgNumToKanji の逆（六万千六十 → 61060、一億二万三百 → 1億2万300）。ssgNumToKanji が作る形の数だけ戻す（「六万」「数十万」などは触らない）
+function ssgKanjiToNum(text){
+  const D='〇一二三四五六七八九', K={ 十:10, 百:100, 千:1000 }, U={ 万:1e4, 億:1e8, 兆:1e12 };
+  return String(text||'').replace(/([一二三四五六七八九十百千万億兆]+)(点[〇一二三四五六七八九]+)?/g, (all,num,frac)=>{
+    let v=0, g=0, d=0;
+    for(const c of num){ if(U[c]){ v+=(g+d)*U[c]; g=d=0; } else if(K[c]){ g+=(d||1)*K[c]; d=0; } else d=D.indexOf(c); }
+    v+=g+d;
+    if(!ssgNumHasGap(v) || ssgKanjiNum(v)!==num) return all;
+    const f=frac ? '.'+[...frac.slice(1)].map(c=>D.indexOf(c)).join('') : '';
+    if(v<1e8) return v+f;
+    const cho=Math.floor(v/1e12), oku=Math.floor(v/1e8)%1e4, man=Math.floor(v/1e4)%1e4, low=v%1e4;
+    return (cho?cho+'兆':'')+(oku?oku+'億':'')+(man?man+'万':'')+(low||'')+f;
   });
 }
 // 前半＋後半（区切りの行は残す）
@@ -723,19 +740,36 @@ function ssgApplyReadings(script, rules){
   return { text:lines.join('\n'), changes:list.map((r,i)=>({ from:r.from, to:r.to, count:counts[i] })), bad };
 }
 
-// 台本（音声①・②）と、動画の場面ごとの台本（video.settings.narration の text・src）に読み替えを当てる。数は音声①・②で数える
+// 台本（音声①・②）と、動画の場面ごとの台本（video.settings.narration の text・src）に、読み替えの表と、読み間違える数の漢数字（ssgNumToKanji）を当てる。
+// 数字は表に書かなくても当たる。changes の数は音声①・②で数える（数字のものは num:true）
 function ssgReadingsApplyAll(o){
-  const ra=ssgApplyReadings(o.a, o.rules), rb=ssgApplyReadings(o.b, o.rules);
-  const changes=ra.changes.map((c,i)=>Object.assign({}, c, { count:c.count+rb.changes[i].count }));
+  const nums=new Map();
+  const one=(t, count)=>{ const r=ssgApplyReadings(t, o.rules); r.text=ssgNumToKanji(r.text, count ? (from,to)=>{ const c=nums.get(from)||{ from, to, count:0, num:true }; c.count++; nums.set(from, c); } : null); return r; };
+  const ra=one(o.a, true), rb=one(o.b, true);
+  const changes=ra.changes.map((c,i)=>Object.assign({}, c, { count:c.count+rb.changes[i].count })).concat([...nums.values()]);
   let video=null;
   if(o.video && o.video.settings && o.video.settings.narration){
     video=JSON.parse(JSON.stringify(o.video));
     for(const n of Object.values(video.settings.narration)){
-      if(n && typeof n.text==='string') n.text=ssgApplyReadings(n.text, o.rules).text;
-      if(n && typeof n.src==='string') n.src=ssgApplyReadings(n.src, o.rules).text;
+      if(n && typeof n.text==='string') n.text=one(n.text).text;
+      if(n && typeof n.src==='string') n.src=one(n.src).text;
     }
   }
   return { a:ra.text, b:rb.text, video, changes, bad:ra.bad };
+}
+// 読み替えの表を、サーバーの表と合わせる（2026-12-30。表はアカウントごとに1つ、日付と関係なくサーバーに置く）。
+// base＝前に合わせたときの表（無ければ null）。base から、この端末で足した・直した・消した行と、サーバー側（別の端末）で足した・直した・消した行の両方を入れる。
+// 同じ行を両方で直したときはこの端末のほう（base が無い＝初めて合わせる端末では、サーバーのほう）。並びはこの端末の順
+function ssgReadingsSync(base, local, server){
+  const map=t=>{ const m=new Map(); for(const l of String(t||'').replace(/\r\n/g,'\n').split('\n')){ const line=l.trim(); if(!line) continue; const p=ssgParseReadings(line).rules[0]; let k=p ? p.from.toLowerCase() : '\n'+line; while(m.has(k)) k+='\n'; m.set(k, line); } return m; };
+  const B=map(base), L=map(local), S=map(server), out=[];
+  for(const [k,line] of L){
+    const mine = base==null ? !S.has(k) : B.get(k)!==line;   // この端末で足した・直した行
+    if(mine) out.push(line); else if(S.has(k)) out.push(S.get(k));
+  }
+  for(const [k,line] of S) if(!L.has(k) && !B.has(k)) out.push(line);
+  const text=out.join('\n'), same=m=>[...m.values()].join('\n')===text;
+  return { text, localSame:same(L), serverSame:[...S.values()].sort().join('\n')===out.slice().sort().join('\n'), count:ssgParseReadings(text).rules.length };
 }
 
 const api = { AP_HOLIDAYS, AP_COMMON, AP_COPY_TEXTS, AP_CODEBLOCK_NOTE, AP_CODEBLOCK_NOTE_SNS, AP_CODEBLOCK_IDS, AP_VERIFY_PROMPT, AP_FIX_PROMPT, AP_INTRO,
@@ -749,7 +783,7 @@ const api = { AP_HOLIDAYS, AP_COMMON, AP_COPY_TEXTS, AP_CODEBLOCK_NOTE, AP_CODEB
   VID_SCREEN_PROMPT, VID_HIST_MONTHS, ssgHeadlineFallback, ssgScreenModelChain,
   ssgContribToText, ssgBuildResources, ssgScriptPrompt, ssgSlidePrompt, ssgSnsPrompt, ssgManualRestPrompt, ssgManualBase, ssgManualCkPrompt,
   ssgManualRestReport, ssgScriptFromAnswer, ssgScriptJoin, ssgShortHoldings, ssgAppendFixedHashtags, ssgCleanHashtags, ssgHalfWidth, ssgSnsFromAnswer, ssgNewsImagePrompt,
-  ssgKanjiNum, ssgTtsText, ssgModelChain, ssgVidDataFromSlide, ssgVidNarration, ssgStripHd, ssgVidBuild, ssgParseScreenText, ssgParseReadings, ssgMergeReadings, ssgApplyReadings, ssgReadingsApplyAll };
+  ssgKanjiNum, ssgNumToKanji, ssgKanjiToNum, ssgReadingsSync, ssgModelChain, ssgVidDataFromSlide, ssgVidNarration, ssgStripHd, ssgVidBuild, ssgParseScreenText, ssgParseReadings, ssgMergeReadings, ssgApplyReadings, ssgReadingsApplyAll };
 if (typeof module === 'object' && module && module.exports) module.exports = api;
 else Object.assign(root, api);
 })(typeof globalThis !== 'undefined' ? globalThis : this);

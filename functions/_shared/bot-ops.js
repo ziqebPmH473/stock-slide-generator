@@ -537,7 +537,7 @@ export async function press(ctx, req) {
       if (text.trim()) throw new Stop(400, `表を足すのは「${B.READINGS_SAVE}」です（「${B.READINGS}」は登録してある表を台本に当てるだけで、text は受け取りません）`);
       if (!scriptFull()) throw new Stop(409, "台本がまだありません");
       const rules = ls[PREFIX + "autoReadings"] || "";
-      if (!core.ssgParseReadings(rules).rules.length) throw new Stop(409, `読み替えの表が空です（先に「${B.READINGS_SAVE}」）`);
+      // 表が空でも、間に 0 が挟まる数（61060 → 六万千六十）は置き換える（2026-12-30。assets/ssg-core.js）
       const r = core.ssgReadingsApplyAll({ a: ls[PREFIX + "autoScriptOut"] || "", b: ls[PREFIX + "autoScriptOut2"] || "", video: videoOf(ls), rules });
       ls[PREFIX + "autoScriptOut"] = r.a; ls[PREFIX + "autoScriptOut2"] = r.b;
       if (r.video) ls[PREFIX + "video"] = JSON.stringify(r.video);
